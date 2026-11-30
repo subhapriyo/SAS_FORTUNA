@@ -490,7 +490,96 @@ AMC_QUOTE_BODY = """
 AMC_QUOTATION = _page("Quotation", AMC_QUOTE_BODY, tag="AMC", signs=("", "", "Authorised Signatory"))
 AMC_PROFORMA = _page("Pro-Forma Invoice", AMC_QUOTE_BODY, tag="AMC", signs=("", "", "Authorised Signatory"))
 
+# ---------------------------------------------------------------------------
+# 9. Service Call Report (HD Ticket)  -- Fortuna review #8
+# ---------------------------------------------------------------------------
+# The record of a service visit the engineer prints and the customer signs: who,
+# which unit, the complaint, the work done, and when it was closed. Pulls the
+# creator's contact details and the Call Closing Date added in review #1.
+SERVICE_CALL_REPORT = _page(
+	"Service Call Report",
+	"""
+<table class="ff-grid">
+  <tr><td class="ff-k">{{ _("Ticket") }}</td><td><b>{{ doc.name }}</b></td>
+      <td class="ff-k">{{ _("Logged") }}</td><td>{{ frappe.format_date(doc.opening_date or doc.creation) }}</td></tr>
+  <tr><td class="ff-k">{{ _("Type") }}</td><td>{{ doc.ticket_type or "-" }}</td>
+      <td class="ff-k">{{ _("Closed") }}</td><td>{{ frappe.format_date(doc.custom_call_closing_date) if doc.custom_call_closing_date else "-" }}</td></tr>
+  <tr><td class="ff-k">{{ _("Status") }}</td><td>{{ _(doc.status) }}</td>
+      <td class="ff-k">{{ _("Location") }}</td><td>{{ doc.custom_job_location or "-" }}</td></tr>
+</table>
+<div class="ff-cols" style="margin-top:8px">
+  <div class="ff-box"><h4>{{ _("Customer") }}</h4>
+    <b>{{ frappe.db.get_value("Customer", doc.custom_erpnext_customer, "customer_name") or doc.custom_erpnext_customer or doc.customer or "-" }}</b>
+    {%- if doc.custom_contact_name %}<div class="ff-muted">{{ doc.custom_contact_name }}</div>{% endif %}
+    {%- if doc.custom_contact_mobile or doc.custom_contact_email %}
+    <div class="ff-muted">{{ doc.custom_contact_mobile or "" }}{% if doc.custom_contact_mobile and doc.custom_contact_email %} &middot; {% endif %}{{ doc.custom_contact_email or "" }}</div>{% endif %}
+  </div>
+  <div class="ff-box"><h4>{{ _("Unit") }}</h4>
+    <table class="ff-grid">
+      <tr><td class="ff-k">{{ _("Model") }}</td><td><b>{{ doc.custom_product_name or doc.custom_product_model or "-" }}</b></td></tr>
+      <tr><td class="ff-k">{{ _("Serial No") }}</td><td><b>{{ doc.custom_serial_no or "-" }}</b></td></tr>
+      <tr><td class="ff-k">{{ _("Cover") }}</td><td>{{ _(doc.custom_support_type or "-") }}
+        {%- if doc.custom_warranty_end %} &middot; {{ _("Warranty till") }} {{ frappe.format_date(doc.custom_warranty_end) }}{% endif %}
+        {%- if doc.custom_amc_expiry %} &middot; {{ _("AMC till") }} {{ frappe.format_date(doc.custom_amc_expiry) }}{% endif %}</td></tr>
+    </table>
+  </div>
+</div>
+<div class="ff-box"><h4>{{ _("Complaint") }}</h4>
+  <div><b>{{ doc.subject }}</b></div>
+  {%- if doc.description %}<div class="ff-muted ff-lines">{{ doc.description | striptags }}</div>{% endif %}
+</div>
+<div class="ff-box"><h4>{{ _("Work done / Resolution") }}</h4>
+  <div class="ff-lines">
+  {%- if doc.get("custom_resolution_history") %}
+    {%- for r in doc.custom_resolution_history %}<div>{{ r.resolution }}{% if r.resolved_on %} <span class="ff-muted">({{ frappe.format_date(r.resolved_on) }})</span>{% endif %}</div>{% endfor %}
+  {%- else %}{{ (doc.get("resolution_details") or doc.get("custom_resolution_notes") or "") | striptags }}{% endif %}
+  </div>
+</div>
+""",
+	tag="",
+	signs=("Attended by (engineer)", "", "Customer"),
+)
+
+# ---------------------------------------------------------------------------
+# 10. Installation Certificate (Serial No)  -- Fortuna review #8
+# ---------------------------------------------------------------------------
+# Certifies one installed unit, printed from its Serial No: item, serial, the
+# customer it was sold to, the sale/installation date and the warranty / AMC
+# cover. (Source is the Serial No so a certificate needs no ticket; retarget to
+# Delivery Note if Fortuna would rather issue it at hand-over -- TO CONFIRM.)
+INSTALLATION_CERTIFICATE = _page(
+	"Installation Certificate",
+	"""
+<div class="ff-note" style="font-size:10.5pt">{{ _("This is to certify that the equipment described below has been installed, commissioned and found to be in working order.") }}</div>
+<div class="ff-cols" style="margin-top:8px">
+  <div class="ff-box"><h4>{{ _("Customer") }}</h4>
+    <b>{{ frappe.db.get_value("Customer", doc.custom_sold_to, "customer_name") or doc.custom_sold_to or "-" }}</b>
+  </div>
+  <div class="ff-box"><h4>{{ _("Equipment") }}</h4>
+    <table class="ff-grid">
+      <tr><td class="ff-k">{{ _("Item") }}</td><td><b>{{ doc.item_name or doc.item_code }}</b></td></tr>
+      <tr><td class="ff-k">{{ _("Item Code") }}</td><td>{{ doc.item_code }}</td></tr>
+      <tr><td class="ff-k">{{ _("Serial No") }}</td><td><b>{{ doc.name }}</b></td></tr>
+      {%- if doc.custom_software_version %}<tr><td class="ff-k">{{ _("Software") }}</td><td>{{ doc.custom_software_version }}</td></tr>{% endif %}
+    </table>
+  </div>
+</div>
+<div class="ff-box"><h4>{{ _("Sale & Warranty") }}</h4>
+  <table class="ff-grid">
+    <tr><td class="ff-k">{{ _("Invoice") }}</td><td>{{ doc.custom_invoice_no or "-" }}</td>
+        <td class="ff-k">{{ _("Installed / Sold on") }}</td><td>{{ frappe.format_date(doc.custom_invoice_date) if doc.custom_invoice_date else "-" }}</td></tr>
+    <tr><td class="ff-k">{{ _("Warranty till") }}</td><td>{{ frappe.format_date(doc.custom_warranty_end) if doc.custom_warranty_end else "-" }}</td>
+        <td class="ff-k">{{ _("AMC till") }}</td><td>{{ frappe.format_date(doc.amc_expiry_date) if doc.get("amc_expiry_date") else "-" }}</td></tr>
+  </table>
+</div>
+""",
+	tag="",
+	signs=("For the company", "Engineer", "Customer"),
+)
+
 FORMATS = {
+	"Fortuna Service Call Report": ("HD Ticket", SERVICE_CALL_REPORT),
+	"Fortuna Installation Certificate": ("Serial No", INSTALLATION_CERTIFICATE),
 	"Fortuna Job Sheet": ("Repair Order", JOB_SHEET),
 	"Fortuna Gate Pass": ("Returnable Gate Pass", GATE_PASS),
 	"Fortuna Repair Quotation": ("Quotation", REPAIR_QUOTATION),
