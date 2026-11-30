@@ -315,6 +315,9 @@ SERIAL_NO_FIELDS = _chain(
 		{"fieldname": "custom_sale_section", "fieldtype": "Section Break", "label": "Sale & Warranty"},
 		_ro(fieldname="custom_invoice_no", fieldtype="Link", label="Invoice No", options="Sales Invoice"),
 		_ro(fieldname="custom_invoice_date", fieldtype="Date", label="Invoice Date"),
+		# Review #4: the old invoice number for units sold before ERPNext (free text, as there is no
+		# Sales Invoice to link to). Filled by the serial register import (support/serial_register.py).
+		{"fieldname": "custom_legacy_invoice_no", "fieldtype": "Data", "label": "Legacy Invoice No"},
 		_ro(
 			fieldname="custom_sold_to",
 			fieldtype="Link",
