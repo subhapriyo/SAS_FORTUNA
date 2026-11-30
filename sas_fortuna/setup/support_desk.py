@@ -377,12 +377,17 @@ HD_TICKET_FIELDS = _chain(
 			label="Item Name",
 			fetch_from="custom_serial_no.item_name",
 		),
+		# C1: the ticket creator's own contact details, kept on the ticket for the Service Call
+		# Report and the acknowledgement / closure e-mails. Name and e-mail come from whoever raised
+		# it (support/hd_ticket.apply_contact_details); mobile may also come from the unit's Customer.
+		{"fieldname": "custom_contact_name", "fieldtype": "Data", "label": "Contact Name"},
 		{
 			"fieldname": "custom_contact_mobile",
 			"fieldtype": "Data",
 			"label": "Contact Mobile",
 			"options": "Phone",
 		},
+		{"fieldname": "custom_contact_email", "fieldtype": "Data", "label": "Contact Email", "options": "Email"},
 		{"fieldname": "custom_remarks", "fieldtype": "Small Text", "label": "Remarks"},
 		{"fieldname": "custom_product_cb", "fieldtype": "Column Break"},
 		_ro(
@@ -410,6 +415,10 @@ HD_TICKET_FIELDS = _chain(
 		_ro(fieldname="custom_invoice_date", fieldtype="Date", label="Invoice Date"),
 		_ro(fieldname="custom_warranty_end", fieldtype="Date", label="Warranty End"),
 		_ro(fieldname="custom_amc_expiry", fieldtype="Date", label="AMC Expiry"),
+		# C1: the day the ticket was finished (Resolved / Closed). A plain date, set and cleared in
+		# support/hd_ticket.apply_call_closing_date; printed on the Service Call Report. Separate from
+		# Helpdesk's resolution_date (a timestamp), so Fortuna can show a clean closing date.
+		_ro(fieldname="custom_call_closing_date", fieldtype="Date", label="Call Closing Date"),
 		{"fieldname": "custom_links_section", "fieldtype": "Section Break", "label": "Linked Documents"},
 		_ro(fieldname="custom_sales_order", fieldtype="Link", label="Sales Order", options="Sales Order"),
 		_ro(fieldname="custom_repair_order", fieldtype="Link", label="Repair Order", options="Repair Order"),

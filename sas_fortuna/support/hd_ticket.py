@@ -54,9 +54,11 @@ def validate(doc, method=None):
 	apply_issue_subject(doc)
 	apply_serial_details(doc)
 	apply_customer_from_sender(doc)  # after the serial: the unit's owner wins
+	apply_contact_details(doc)  # C1: creator's name / mobile / e-mail, for the report and e-mails
 	apply_job_location(doc)  # needs the customer
 	route_to_team(doc)  # needs the ticket type and the job location
 	require_resolution_notes(doc)
+	apply_call_closing_date(doc)  # C1: stamp / clear the closing date after the resolution check
 	validate_legacy(doc)  # imported old tickets only: number, dates
 
 
@@ -120,6 +122,74 @@ def sender_customer(doc):
 	return frappe.db.get_value(
 		"Dynamic Link", {"parenttype": "Contact", "parent": contact, "link_doctype": "Customer"}, "link_name"
 	)
+
+
+# ---------------------------------------------------------------------------
+# C1  Ticket creator's contact details (Name / Mobile / E-mail)
+# ---------------------------------------------------------------------------
+def apply_contact_details(doc):
+	"""Keep the person who raised the ticket on the ticket: their Name, Mobile and E-mail.
+
+	Fortuna's Service Call Report and the acknowledgement / closure e-mails need these. The raiser
+	is doc.raised_by (a portal user's login, or an e-mail sender). Each field is filled only when
+	blank, so an agent's correction and the mobile already taken from the unit's Customer
+	(apply_serial_details) are never overwritten.
+	"""
+	if doc.get("raised_by") and not doc.get("custom_contact_email"):
+		doc.custom_contact_email = doc.raised_by
+	if not doc.get("custom_contact_name"):
+		doc.custom_contact_name = _creator_name(doc)
+	if not doc.get("custom_contact_mobile"):
+		doc.custom_contact_mobile = _creator_mobile(doc)
+
+
+def _creator_contact(doc):
+	"""The Contact whose e-mail matches the raiser, or None."""
+	email = doc.get("raised_by")
+	if not email:
+		return None
+	return frappe.db.get_value("Contact Email", {"email_id": email, "parenttype": "Contact"}, "parent")
+
+
+def _creator_name(doc):
+	"""The raiser's full name: their User account first, then a matching Contact. None if unknown
+	(we do not pass the bare e-mail off as a name)."""
+	email = doc.get("raised_by")
+	if email and frappe.db.exists("User", email):
+		full = frappe.db.get_value("User", email, "full_name")
+		if full:
+			return full
+	contact = _creator_contact(doc)
+	if contact:
+		first, last = frappe.db.get_value("Contact", contact, ["first_name", "last_name"]) or (None, None)
+		full = " ".join(part for part in (first, last) if part)
+		if full:
+			return full
+	return None
+
+
+def _creator_mobile(doc):
+	"""The raiser's mobile from their Contact, when the unit's Customer did not supply one."""
+	contact = _creator_contact(doc)
+	return frappe.db.get_value("Contact", contact, "mobile_no") if contact else None
+
+
+# ---------------------------------------------------------------------------
+# C1  Call Closing Date: the day the ticket was finished
+# ---------------------------------------------------------------------------
+def apply_call_closing_date(doc):
+	"""Stamp the Call Closing Date when a ticket becomes Resolved / Closed, and clear it when the
+	ticket is reopened. A plain date for Fortuna's Service Call Report, separate from Helpdesk's
+	resolution_date (a timestamp). Runs after require_resolution_notes, so a Resolved pick that
+	was held back for its notes (status put back) is not treated as finished here. Imported old
+	tickets keep their own closing date (legacy_import), so they are left alone."""
+	if doc.get("custom_is_legacy") or not doc.has_value_changed("status"):
+		return
+	if doc.status in RESOLVED_STATES:
+		if not doc.get("custom_call_closing_date"):
+			doc.custom_call_closing_date = frappe.utils.nowdate()
+	else:
+		doc.custom_call_closing_date = None
 
 
 def on_update(doc, method=None):
