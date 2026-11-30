@@ -73,7 +73,50 @@ def ensure():
 	"""Create what the ticketing needs; return what was created (empty when nothing)."""
 	if not helpdesk_installed():
 		return []
-	return _seed_masters_once() + backfill_hd_customers() + backfill_ticket_customer_links()
+	return (
+		_seed_masters_once()
+		+ enable_ticket_feedback()
+		+ backfill_hd_customers()
+		+ backfill_ticket_customer_links()
+	)
+
+
+# Review #9: customers rate a resolved ticket with Helpdesk's built-in feedback (1-5 stars).
+FEEDBACK_FLAG = "sas_fortuna_ticket_feedback_enabled"
+
+
+def enable_ticket_feedback():
+	"""Turn on Helpdesk's customer feedback once per site: a feedback e-mail goes to the customer
+	when their ticket is Closed, and they give a star rating that lands on the ticket
+	(feedback_rating). Once-style via FEEDBACK_FLAG, so an admin who later turns it off in
+	HD Settings is never overridden."""
+	if not helpdesk_installed() or frappe.db.get_default(FEEDBACK_FLAG):
+		return []
+	settings = frappe.get_single("HD Settings")
+	changed = []
+	if settings.meta.has_field("enable_email_ticket_feedback") and not settings.enable_email_ticket_feedback:
+		settings.enable_email_ticket_feedback = 1
+		changed.append("email feedback on")
+	field = settings.meta.get_field("send_email_feedback_on_status")
+	if field and not settings.get("send_email_feedback_on_status"):
+		# Send the feedback request when the ticket is Closed. The field is a Link to HD Ticket
+		# Status, so use the "Closed" status if it exists, else any status in the Resolved category.
+		if field.fieldtype == "Link":
+			status = (
+				"Closed"
+				if frappe.db.exists(field.options, "Closed")
+				else frappe.db.get_value(field.options, {"category": "Resolved"}, "name")
+			)
+		else:
+			options = [o for o in (field.options or "").split("\n") if o]
+			status = "Closed" if "Closed" in options else (options[0] if options else None)
+		if status:
+			settings.send_email_feedback_on_status = status
+			changed.append(f"feedback request on {status}")
+	if changed:
+		settings.save(ignore_permissions=True)
+	frappe.db.set_default(FEEDBACK_FLAG, "1")
+	return [f"Ticket feedback: {', '.join(changed)}"] if changed else []
 
 
 def _seed_masters_once():
