@@ -598,6 +598,10 @@ CUSTOM_FIELDS = {
 		],
 		after="agent_name",
 	),
+	# C2: the Head of this department (team), CC'd on closure e-mails (support/ticket_emails.py).
+	"HD Team": _chain(
+		[{"fieldname": "custom_hod_email", "fieldtype": "Data", "label": "HOD Email", "options": "Email"}]
+	),
 	"HD Customer": _chain(
 		[
 			{

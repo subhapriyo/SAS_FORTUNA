@@ -29,6 +29,10 @@ def before_insert(doc, method=None):
 
 def after_insert(doc, method=None):
 	send_portal_acknowledgement(doc)
+	# C2: copy the Fortuna coordinator on every customer ticket.
+	from sas_fortuna.support.ticket_emails import notify_coordinator_new_ticket
+
+	notify_coordinator_new_ticket(doc)
 
 
 # ---------------------------------------------------------------------------
@@ -204,6 +208,11 @@ def on_update(doc, method=None):
 	guard_legacy_reopen(doc)  # before the rest: it may put doc.status back to a finished state
 	keep_legacy_resolution_date(doc)
 	post_resolution_comment(doc)  # C3: a resolve just recorded in Resolution History
+	# C2: the moment a ticket is Closed, e-mail the customer (copied to coordinator + HOD).
+	if doc.has_value_changed("status") and doc.status == "Closed":
+		from sas_fortuna.support.ticket_emails import send_closure_email
+
+		send_closure_email(doc)
 	if not doc.get("custom_serial_no") or doc.status not in RESOLVED_STATES:
 		return
 	# A normal ticket only stamps the unit the moment it becomes Resolved/Closed, not on every later
