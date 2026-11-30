@@ -377,6 +377,30 @@ HD_TICKET_FIELDS = _chain(
 			label="Item Name",
 			fetch_from="custom_serial_no.item_name",
 		),
+		# C3 (review #3): fallback when the customer's unit has no serial on record. Tick the box,
+		# choose a Service Basis (Request / Paid), and give the Invoice No + Date so the sale can be
+		# found. support/hd_ticket.apply_serial_fallback keeps a real serial and the box exclusive.
+		{"fieldname": "custom_serial_not_available", "fieldtype": "Check", "label": "Serial Number Not Available"},
+		{
+			"fieldname": "custom_service_basis",
+			"fieldtype": "Select",
+			"label": "Service Basis",
+			"options": "\nRequest Basis\nPaid Basis",
+			"depends_on": "eval:doc.custom_serial_not_available",
+			"mandatory_depends_on": "eval:doc.custom_serial_not_available",
+		},
+		{
+			"fieldname": "custom_manual_invoice_no",
+			"fieldtype": "Data",
+			"label": "Invoice No (if serial not available)",
+			"depends_on": "eval:doc.custom_serial_not_available",
+		},
+		{
+			"fieldname": "custom_manual_invoice_date",
+			"fieldtype": "Date",
+			"label": "Invoice Date",
+			"depends_on": "eval:doc.custom_serial_not_available",
+		},
 		# C1: the ticket creator's own contact details, kept on the ticket for the Service Call
 		# Report and the acknowledgement / closure e-mails. Name and e-mail come from whoever raised
 		# it (support/hd_ticket.apply_contact_details); mobile may also come from the unit's Customer.

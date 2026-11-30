@@ -57,6 +57,7 @@ def validate(doc, method=None):
 
 	apply_issue_subject(doc)
 	apply_serial_details(doc)
+	apply_serial_fallback(doc)  # C3: handle "serial not available" (basis + manual invoice)
 	apply_customer_from_sender(doc)  # after the serial: the unit's owner wins
 	apply_contact_details(doc)  # C1: creator's name / mobile / e-mail, for the report and e-mails
 	apply_job_location(doc)  # needs the customer
@@ -334,6 +335,25 @@ def apply_serial_details(doc):
 	# Primary contact's mobile from the Customer master (C1 acceptance).
 	if not doc.get("custom_contact_mobile") and doc.custom_erpnext_customer:
 		doc.custom_contact_mobile = frappe.db.get_value("Customer", doc.custom_erpnext_customer, "mobile_no")
+
+
+# ---------------------------------------------------------------------------
+# C3 (review #3)  Serial not available: service basis + manual invoice
+# ---------------------------------------------------------------------------
+def apply_serial_fallback(doc):
+	"""Keep a real serial and the "Serial Number Not Available" box mutually exclusive.
+
+	When a unit has no serial on record, the agent ticks the box and chooses a Service Basis
+	(Request / Paid) -- which the field's mandatory_depends_on enforces -- and may give an Invoice
+	No + Date so the sale can still be identified. If a serial is on the ticket, the box is cleared
+	(the serial's own details, filled by apply_serial_details, take over)."""
+	if doc.get("custom_serial_no"):
+		doc.custom_serial_not_available = 0
+		return
+	# Enforce the basis on the server too: Helpdesk's save path does not always apply the field's
+	# mandatory_depends_on, so a ticket could otherwise be flagged without one.
+	if doc.get("custom_serial_not_available") and not doc.get("custom_service_basis"):
+		frappe.throw(_("Choose a Service Basis (Request or Paid) when the serial number is not available."))
 
 
 # ---------------------------------------------------------------------------
