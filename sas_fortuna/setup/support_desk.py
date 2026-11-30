@@ -447,6 +447,9 @@ HD_TICKET_FIELDS = _chain(
 		_ro(fieldname="custom_sales_order", fieldtype="Link", label="Sales Order", options="Sales Order"),
 		_ro(fieldname="custom_repair_order", fieldtype="Link", label="Repair Order", options="Repair Order"),
 		_ro(fieldname="custom_repair_status", fieldtype="Data", label="Repair Status"),
+		# C7 (review #7): the ERPNext Task created from this ticket. The engineer logs service time
+		# against it with a normal Timesheet (support/ticket_task.py).
+		_ro(fieldname="custom_task", fieldtype="Link", label="Task", options="Task"),
 		# Set when an agent picks Resolved without notes: shows the Resolution Details box
 		# (support/hd_ticket.py require_resolution_notes). Cleared once resolved.
 		{
