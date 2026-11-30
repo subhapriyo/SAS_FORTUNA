@@ -33,6 +33,10 @@ def after_insert(doc, method=None):
 	from sas_fortuna.support.ticket_emails import notify_coordinator_new_ticket
 
 	notify_coordinator_new_ticket(doc)
+	# C6: put the ticket in the coordinator's inbox too (the team auto-assignment stays as fallback).
+	from sas_fortuna.support.external_support import assign_to_coordinator
+
+	assign_to_coordinator(doc)
 
 
 # ---------------------------------------------------------------------------

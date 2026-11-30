@@ -453,6 +453,24 @@ HD_TICKET_FIELDS = _chain(
 		# C7 (review #7): the ERPNext Task created from this ticket. The engineer logs service time
 		# against it with a normal Timesheet (support/ticket_task.py).
 		_ro(fieldname="custom_task", fieldtype="Link", label="Task", options="Task"),
+		# C6 (review #6): a ticket handled by an outside dealer / service provider (a Supplier). The
+		# coordinator ticks the box, picks the provider, and can raise a Purchase Order to them
+		# (support/external_support.py). The Helpdesk ticket still tracks status and updates.
+		{"fieldname": "custom_external_support", "fieldtype": "Check", "label": "External Support"},
+		{
+			"fieldname": "custom_service_provider",
+			"fieldtype": "Link",
+			"label": "Service Provider",
+			"options": "Supplier",
+			"depends_on": "eval:doc.custom_external_support",
+		},
+		_ro(
+			fieldname="custom_service_po",
+			fieldtype="Link",
+			label="Service PO",
+			options="Purchase Order",
+			depends_on="eval:doc.custom_external_support",
+		),
 		# Set when an agent picks Resolved without notes: shows the Resolution Details box
 		# (support/hd_ticket.py require_resolution_notes). Cleared once resolved.
 		{
@@ -631,6 +649,10 @@ CUSTOM_FIELDS = {
 	# C2: the Head of this department (team), CC'd on closure e-mails (support/ticket_emails.py).
 	"HD Team": _chain(
 		[{"fieldname": "custom_hod_email", "fieldtype": "Data", "label": "HOD Email", "options": "Email"}]
+	),
+	# C6: a service Purchase Order carries its Helpdesk ticket back-reference (support/external_support.py).
+	"Purchase Order": _chain(
+		[_ro(fieldname="custom_hd_ticket", fieldtype="Link", label="Helpdesk Ticket", options="HD Ticket")]
 	),
 	"HD Customer": _chain(
 		[
