@@ -56,13 +56,21 @@
 	}
 
 	frappe.ui.form.on("HD Ticket", {
-		// N4: serial list follows the chosen model.
+		// N4 / review #3: offer only the chosen customer's units -- sold through an invoice,
+		// delivery or replacement (Serial No.customer) or brought forward as an opening / legacy
+		// record (custom_sold_to) -- narrowed to the product model when one is set.
 		setup(frm) {
 			frm.set_query("custom_serial_no", () => ({
-				filters: frm.doc.custom_product_model
-					? { item_code: frm.doc.custom_product_model }
-					: {},
+				query: "sas_fortuna.support.new_ticket.customer_units",
+				filters: {
+					customer: frm.doc.custom_erpnext_customer || undefined,
+					item_code: frm.doc.custom_product_model || undefined,
+				},
 			}));
+		},
+
+		custom_erpnext_customer(frm) {
+			frm.set_value("custom_serial_no", null); // a unit belongs to one customer
 		},
 
 		custom_product_model(frm) {

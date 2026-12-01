@@ -85,8 +85,10 @@ def get_template(name):
 # ---------------------------------------------------------------------------
 @frappe.whitelist()
 def new_ticket_defaults(customer):
-	"""Called when an agent picks the Customer. Returns {"serials": [...]}: the units sold to
-	that customer (Serial No.custom_sold_to), newest first.
+	"""Called when an agent picks the Customer. Returns {"serials": [...]}: the units that belong
+	to that customer, newest first -- matched on the standard Serial No.customer (set when a unit
+	goes out on a Sales Invoice, Delivery Note or replacement) OR on custom_sold_to (opening /
+	legacy records brought forward from earlier years). Review #3.
 
 	No customer means no units. A blank filter would otherwise match every unit not yet sold,
 	i.e. stock that belongs to nobody's ticket."""
@@ -95,12 +97,40 @@ def new_ticket_defaults(customer):
 		return {"serials": []}
 	serials = frappe.get_all(
 		"Serial No",
-		filters={"custom_sold_to": customer},
+		or_filters={"custom_sold_to": customer, "customer": customer},
 		pluck="name",
 		order_by="creation desc",
 		limit=MAX_SERIALS,
 	)
 	return {"serials": serials}
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def customer_units(doctype, txt, searchfield, start, page_len, filters):
+	"""Serial No link query for the Desk ticket form: only the chosen customer's units -- sold
+	through a Sales Invoice, Delivery or replacement (Serial No.customer) or brought forward as an
+	opening / legacy record (custom_sold_to) -- narrowed to the product model when one is set, and
+	to what the agent has typed. Review #3. With no customer it keeps Desk's older behaviour (the
+	model filter alone), so a unit can still be searched by model."""
+	from frappe.utils import cint
+
+	filters = filters or {}
+	customer = filters.get("customer")
+	item_code = filters.get("item_code")
+	conds = [["name", "like", f"%{txt or ''}%"]]
+	if item_code:
+		conds.append(["item_code", "=", item_code])
+	return frappe.get_all(
+		"Serial No",
+		filters=conds,
+		or_filters=({"customer": customer, "custom_sold_to": customer} if customer else None),
+		fields=["name", "item_name"],
+		order_by="creation desc",
+		limit_start=cint(start),
+		limit_page_length=cint(page_len),
+		as_list=True,
+	)
 
 
 @frappe.whitelist()
@@ -152,7 +182,7 @@ def from_helpdesk_page():
 
 
 def customer_line(customer):
-	""""<customer group> · <mobile>": the basics an agent needs to tell customers apart.
+	""" "<customer group> · <mobile>": the basics an agent needs to tell customers apart.
 	Either part is left out when blank."""
 	row = frappe.db.get_value("Customer", customer, ["customer_group", "mobile_no"], as_dict=True)
 	if not row:
