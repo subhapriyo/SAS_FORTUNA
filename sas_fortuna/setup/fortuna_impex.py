@@ -48,6 +48,8 @@ import os
 import frappe
 from frappe.utils import add_days, add_years, getdate, today
 
+from sas_fortuna.setup import employee_advance_notify as _advance
+
 SETTINGS = "Fortuna Support Settings"
 SITE_CONFIG_KEY = "sas_fortuna_fortuna_impex"
 COMPANY_PREFIX = "Fortuna Impex"
@@ -1203,6 +1205,10 @@ STEPS = (
 	sync_subject_options,
 	ensure_ticket_actions_script,
 	ensure_acknowledgement_email,
+	# Employee Advance: notify the applicant's HOD + Accounts, not the whole HR Manager role.
+	_advance.ensure_hod_email_fields,
+	_advance.backfill_hod_email,
+	_advance.ensure_advance_notification,
 )
 
 

@@ -124,7 +124,9 @@ class TestJobLocationFromShipTo(IntegrationTestCase):
 
 	def test_a_disabled_ship_to_address_is_not_used(self):
 		# The customer moved: the old site is switched off, the new one decides.
-		old = _address(self.customer, "ZZ NT Old Site", "Zzship", address_type="Shipping", preferred_shipping=1)
+		old = _address(
+			self.customer, "ZZ NT Old Site", "Zzship", address_type="Shipping", preferred_shipping=1
+		)
 		_address(self.customer, "ZZ NT New Site", "Zzbill", address_type="Shipping")
 		frappe.db.set_value("Address", old.name, "disabled", 1)
 		self.assertEqual(jl.location_for_customer(self.customer), "ZZ NT Billtown")
@@ -243,6 +245,57 @@ class TestCustomerFirst(IntegrationTestCase):
 			got = new_ticket.new_ticket_defaults(self.customer)
 		self.assertEqual(got, {"serials": [self.mine]})  # never another customer's unit
 
+	def test_defaults_also_match_the_standard_customer_field(self):
+		# A unit sold through an invoice / delivery carries the standard Serial No.customer, not
+		# custom_sold_to; it must still be offered for that customer (review #3). A dedicated
+		# customer keeps this unit off the other tests (Serial No rows persist in this suite).
+		cust = _customer("ZZ NT StdCust").name
+		name = "ZZNT-STD"
+		if not frappe.db.exists("Serial No", name):
+			frappe.get_doc({"doctype": "Serial No", "serial_no": name, "item_code": self.item}).insert(
+				ignore_permissions=True
+			)
+		frappe.db.set_value("Serial No", name, {"customer": cust, "custom_sold_to": None})
+		with patch.object(new_ticket, "is_helpdesk_agent", return_value=True):
+			serials = new_ticket.new_ticket_defaults(cust)["serials"]
+		self.assertEqual(serials, [name])  # found via the standard customer field alone
+
+	def test_customer_units_query_limits_to_the_customer(self):
+		rows = new_ticket.customer_units("Serial No", "", "name", 0, 20, {"customer": self.customer})
+		names = [r[0] for r in rows]
+		self.assertIn(self.mine, names)  # the customer's own unit
+		self.assertNotIn("ZZNT-0002", names)  # another customer's unit is never offered
+
+	def test_customer_units_query_respects_the_model(self):
+		cust = _customer("ZZ NT ModelCust").name
+		other_item = "ZZ-NT-OTHER"
+		if not frappe.db.exists("Item", other_item):
+			doc = {
+				"doctype": "Item",
+				"item_code": other_item,
+				"item_name": "ZZ Other Model",
+				"item_group": frappe.get_all("Item Group", filters={"is_group": 0}, pluck="name", limit=1)[0],
+				"stock_uom": "Nos",
+				"has_serial_no": 1,
+				"is_stock_item": 1,
+			}
+			if frappe.get_meta("Item").has_field("gst_hsn_code"):
+				doc["gst_hsn_code"] = frappe.get_all("GST HSN Code", pluck="name", limit=1)[0]
+			frappe.get_doc(doc).insert(ignore_permissions=True)
+		same, diff = "ZZNT-MC-SAME", "ZZNT-MC-OTHER"
+		for nm, ic in ((same, self.item), (diff, other_item)):
+			if not frappe.db.exists("Serial No", nm):
+				frappe.get_doc({"doctype": "Serial No", "serial_no": nm, "item_code": ic}).insert(
+					ignore_permissions=True
+				)
+			frappe.db.set_value("Serial No", nm, "custom_sold_to", cust)
+		rows = new_ticket.customer_units(
+			"Serial No", "", "name", 0, 20, {"customer": cust, "item_code": self.item}
+		)
+		names = [r[0] for r in rows]
+		self.assertIn(same, names)  # same model
+		self.assertNotIn(diff, names)  # same customer, different model -> filtered out
+
 	def test_no_customer_offers_no_units(self):
 		# A blank "sold to" filter would match every unsold unit in stock.
 		unsold = self._serial("ZZNT-0003", None)
@@ -272,7 +325,11 @@ class TestCustomerFirst(IntegrationTestCase):
 	def _search(self, from_helpdesk, doctype="Customer", original=None):
 		"""new_ticket.search_link, with Frappe's own search answering `original`."""
 		original = original or [
-			{"value": self.customer, "label": self.customer, "description": "Dealer, 1 Zz Road<br>Kerala<br>GSTIN: X"}
+			{
+				"value": self.customer,
+				"label": self.customer,
+				"description": "Dealer, 1 Zz Road<br>Kerala<br>GSTIN: X",
+			}
 		]
 		with (
 			patch("frappe.desk.search.search_link", return_value=original) as frappe_search,
@@ -338,7 +395,9 @@ class TestCustomerFirst(IntegrationTestCase):
 		# Helpdesk 16.2's template call reports the field's read_only (16.0's does not): stand in for it.
 		helpdesk_16_2 = {
 			"fields": [
-				frappe._dict(fieldname=CUSTOMER_FIELD, label="ERPNext Customer", fieldtype="Link", read_only=1),
+				frappe._dict(
+					fieldname=CUSTOMER_FIELD, label="ERPNext Customer", fieldtype="Link", read_only=1
+				),
 				frappe._dict(fieldname=SERIAL_FIELD, label="Serial No", fieldtype="Link", read_only=0),
 			]
 		}
