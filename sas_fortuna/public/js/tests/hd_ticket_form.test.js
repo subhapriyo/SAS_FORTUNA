@@ -10,9 +10,9 @@ const path = require("node:path");
 const SOURCE = fs.readFileSync(path.join(__dirname, "..", "hd_ticket.js"), "utf8");
 const NEED = /^Please add a resolution message\.$/; // the exact error text
 
-function form(doc) {
+function form(doc, { contacts = {}, isNew = false } = {}) {
 	const handlers = {};
-	const seen = { dialogs: [], values: [], saved: 0, alerts: [] };
+	const seen = { dialogs: [], values: [], saved: 0, alerts: [], df: [] };
 	class Dialog {
 		constructor(options) {
 			this.options = options;
@@ -31,15 +31,30 @@ function form(doc) {
 		ui: { form: { on: (_dt, h) => Object.assign(handlers, h) }, Dialog },
 		show_alert: (a) => seen.alerts.push(typeof a === "string" ? a : a.message),
 		utils: { escape_html: (s) => s.replace(/</g, "&lt;").replace(/>/g, "&gt;") },
+		// new_ticket_defaults stand-in: answers with the contact set up for this customer.
+		// A customer mapped to "ERROR" makes the lookup fail, to exercise the error path.
+		call: ({ args, callback, error }) => {
+			const answer = contacts[args.customer];
+			if (answer === "ERROR") {
+				if (error) error({ message: "denied" });
+				return Promise.resolve(); // Frappe swallows it via the error handler; no unhandled reject
+			}
+			const contact = answer || {};
+			if (callback) callback({ message: { contact } });
+			return Promise.resolve({ message: { contact } });
+		},
 	};
 	// __() like Frappe's: no translation here, but {0}, {1} filled from the list.
 	const __ = (s, args = []) => s.replace(/\{(\d+)\}/g, (_m, i) => args[i]);
 	new Function("frappe", "__", SOURCE)(frappe, __);
 	const frm = {
 		doc: { name: "0011", status: "Open", ...doc },
-		is_new: () => false,
+		is_new: () => isNew,
 		set_query: () => {},
 		add_custom_button: () => {},
+		set_df_property(field, prop, value) {
+			seen.df.push([field, prop, value]);
+		},
 		set_value(field, value) {
 			seen.values.push([field, value]);
 			this.doc[field] = value;
@@ -50,13 +65,17 @@ function form(doc) {
 			return Promise.resolve();
 		},
 	};
-	handlers.refresh(frm); // remembers the saved status
+	handlers.refresh(frm); // remembers the saved status, sets the Customer field's read_only
 	const pick = (status) => {
 		frm.doc.status = status;
 		handlers.status(frm);
 		return seen.dialogs[seen.dialogs.length - 1];
 	};
-	return { frm, seen, pick };
+	const pickCustomer = (customer) => {
+		frm.doc.custom_erpnext_customer = customer;
+		handlers.custom_erpnext_customer(frm);
+	};
+	return { frm, seen, pick, pickCustomer };
 }
 
 test("picking Resolved without a resolution opens the pop-up", () => {
@@ -121,4 +140,64 @@ test("closing the pop-up without a resolution: error, status goes back", () => {
 	pick("Resolved").hide();
 	assert.equal(frm.doc.status, "Open");
 	assert.match(seen.alerts[0], NEED);
+});
+
+// Ticket_new.docx: the Desk form behaves like the Helpdesk portal New Ticket.
+const df = (seen, field, prop) => seen.df.filter((d) => d[0] === field && d[1] === prop).at(-1);
+
+test("a new ticket lets the agent pick the Customer and hides Job Location", () => {
+	const { seen } = form({}, { isNew: true });
+	assert.deepEqual(df(seen, "custom_erpnext_customer", "read_only"), [
+		"custom_erpnext_customer",
+		"read_only",
+		0,
+	]);
+	assert.deepEqual(df(seen, "custom_job_location", "hidden"), ["custom_job_location", "hidden", 1]);
+});
+
+test("a saved ticket locks the Customer and shows Job Location in the sidebar", () => {
+	const { seen } = form(); // isNew defaults to false
+	assert.deepEqual(df(seen, "custom_erpnext_customer", "read_only"), [
+		"custom_erpnext_customer",
+		"read_only",
+		1,
+	]);
+	assert.deepEqual(df(seen, "custom_job_location", "hidden"), ["custom_job_location", "hidden", 0]);
+});
+
+test("picking the Customer fills the caller's contact from the customer's primary Contact", () => {
+	const { frm, pickCustomer } = form(
+		{},
+		{
+			isNew: true,
+			contacts: {
+				ACME: {
+					custom_contact_name: "Asha Rao",
+					custom_contact_mobile: "+91 90000 00001",
+					custom_contact_email: "asha@acme.test",
+				},
+			},
+		},
+	);
+	pickCustomer("ACME");
+	assert.equal(frm.doc.custom_contact_name, "Asha Rao");
+	assert.equal(frm.doc.custom_contact_mobile, "+91 90000 00001");
+	assert.equal(frm.doc.custom_contact_email, "asha@acme.test");
+	assert.equal(frm.doc.custom_serial_no, null); // the unit belongs to one customer
+});
+
+test("clearing the Customer clears the contact fields", () => {
+	const { frm, pickCustomer } = form({}, { isNew: true });
+	frm.doc.custom_contact_name = "Old Name";
+	pickCustomer("");
+	assert.equal(frm.doc.custom_contact_name, null);
+	assert.equal(frm.doc.custom_contact_mobile, null);
+	assert.equal(frm.doc.custom_contact_email, null);
+});
+
+test("a failed contact lookup leaves what's typed and raises no error popup", () => {
+	const { frm, pickCustomer } = form({}, { isNew: true, contacts: { BAD: "ERROR" } });
+	frm.doc.custom_contact_name = "Typed By Agent";
+	pickCustomer("BAD"); // the lookup rejects; the handler must swallow it
+	assert.equal(frm.doc.custom_contact_name, "Typed By Agent");
 });

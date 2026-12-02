@@ -85,16 +85,20 @@ def get_template(name):
 # ---------------------------------------------------------------------------
 @frappe.whitelist()
 def new_ticket_defaults(customer):
-	"""Called when an agent picks the Customer. Returns {"serials": [...]}: the units that belong
-	to that customer, newest first -- matched on the standard Serial No.customer (set when a unit
-	goes out on a Sales Invoice, Delivery Note or replacement) OR on custom_sold_to (opening /
-	legacy records brought forward from earlier years). Review #3.
+	"""Called when an agent picks the Customer. Returns {"serials": [...], "contact": {...}}:
+
+	serials  the units that belong to that customer, newest first -- matched on the standard
+	         Serial No.customer (set when a unit goes out on a Sales Invoice, Delivery Note or
+	         replacement) OR on custom_sold_to (opening / legacy records brought forward from
+	         earlier years). Review #3.
+	contact  the customer's primary Contact (name / mobile / e-mail) to prefill the caller's
+	         contact on the form; empty when the customer has none. Ticket_new.docx C1.
 
 	No customer means no units. A blank filter would otherwise match every unit not yet sold,
 	i.e. stock that belongs to nobody's ticket."""
 	_agents_only(_("Only support agents can look up a customer's details."))
 	if not customer:
-		return {"serials": []}
+		return {"serials": [], "contact": {}}
 	serials = frappe.get_all(
 		"Serial No",
 		or_filters={"custom_sold_to": customer, "customer": customer},
@@ -102,7 +106,30 @@ def new_ticket_defaults(customer):
 		order_by="creation desc",
 		limit=MAX_SERIALS,
 	)
-	return {"serials": serials}
+	return {"serials": serials, "contact": customer_contact(customer)}
+
+
+def customer_contact(customer):
+	"""The customer's primary Contact as {custom_contact_name, custom_contact_mobile,
+	custom_contact_email}, each part left out when blank; an empty dict when the customer has no
+	primary Contact. The caller may still correct any of these on the form (Ticket_new.docx C1)."""
+	name = customer and frappe.db.get_value("Customer", customer, "customer_primary_contact")
+	if not name:
+		return {}
+	row = frappe.db.get_value(
+		"Contact", name, ["first_name", "last_name", "mobile_no", "email_id"], as_dict=True
+	)
+	if not row:
+		return {}
+	full = " ".join(p for p in (row.first_name, row.last_name) if p)
+	out = {}
+	if full:
+		out["custom_contact_name"] = full
+	if row.mobile_no:
+		out["custom_contact_mobile"] = row.mobile_no
+	if row.email_id:
+		out["custom_contact_email"] = row.email_id
+	return out
 
 
 @frappe.whitelist()

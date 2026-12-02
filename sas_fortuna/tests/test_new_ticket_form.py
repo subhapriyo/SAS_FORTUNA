@@ -243,7 +243,8 @@ class TestCustomerFirst(IntegrationTestCase):
 	def test_defaults_for_a_customer(self):
 		with patch.object(new_ticket, "is_helpdesk_agent", return_value=True):
 			got = new_ticket.new_ticket_defaults(self.customer)
-		self.assertEqual(got, {"serials": [self.mine]})  # never another customer's unit
+		self.assertEqual(got["serials"], [self.mine])  # never another customer's unit
+		self.assertEqual(got["contact"], {})  # this customer has no primary Contact
 
 	def test_defaults_also_match_the_standard_customer_field(self):
 		# A unit sold through an invoice / delivery carries the standard Serial No.customer, not
@@ -302,8 +303,55 @@ class TestCustomerFirst(IntegrationTestCase):
 		with patch.object(new_ticket, "is_helpdesk_agent", return_value=True):
 			for blank in (None, ""):
 				got = new_ticket.new_ticket_defaults(blank)
-				self.assertEqual(got, {"serials": []}, repr(blank))
+				self.assertEqual(got, {"serials": [], "contact": {}}, repr(blank))
 		self.assertTrue(unsold)
+
+	def test_defaults_include_the_customers_primary_contact(self):
+		# Ticket_new.docx C1: picking the customer fills the caller's contact from the customer's
+		# primary Contact (name, mobile, e-mail). Each part is left out when blank.
+		cust = _customer("ZZ NT ContactCust").name
+		contact = frappe.get_doc(
+			{
+				"doctype": "Contact",
+				"first_name": "Zz",
+				"last_name": "Caller",
+				"links": [{"link_doctype": "Customer", "link_name": cust}],
+			}
+		).insert(ignore_permissions=True)
+		# mobile_no / email_id are the Contact's primary-phone and primary-email summary columns
+		# (set from child rows in real use); write them directly here, which is what the lookup reads.
+		frappe.db.set_value(
+			"Contact", contact.name, {"mobile_no": "+91 90000 11111", "email_id": "zzcaller@example.com"}
+		)
+		frappe.db.set_value("Customer", cust, "customer_primary_contact", contact.name)
+		with patch.object(new_ticket, "is_helpdesk_agent", return_value=True):
+			got = new_ticket.new_ticket_defaults(cust)["contact"]
+		self.assertEqual(
+			got,
+			{
+				"custom_contact_name": "Zz Caller",
+				"custom_contact_mobile": "+91 90000 11111",
+				"custom_contact_email": "zzcaller@example.com",
+			},
+		)
+
+	def test_contact_is_empty_without_a_primary_contact(self):
+		# No primary Contact on the customer -> nothing to prefill; the caller types it in.
+		self.assertEqual(new_ticket.customer_contact(self.customer), {})
+
+	def test_new_ticket_form_adds_the_doc_fields(self):
+		# Ticket_new.docx: the "Serial Number Not Available" checkbox, plus Contact Name / Mobile /
+		# Email and Remarks, are on the form and visible to customers too (no "Agents" restriction).
+		rows = _rows(sd.TICKET_FORM_FIELDS)
+		for f in (
+			"custom_serial_not_available",
+			"custom_contact_name",
+			"custom_contact_mobile",
+			"custom_contact_email",
+			"custom_remarks",
+		):
+			self.assertIn(f, rows, f)
+			self.assertIsNone(rows[f].get("visible_to"), f)
 
 	def test_defaults_are_for_agents_only(self):
 		with patch.object(new_ticket, "is_helpdesk_agent", return_value=False):

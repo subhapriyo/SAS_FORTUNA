@@ -135,6 +135,35 @@ TICKET_FORM_FIELDS = [
 		"placeholder": "Filled from the Serial No",
 	},
 	{
+		# Ticket_new.docx: tick it when the customer's unit has no serial on record. For a customer
+		# (who never sees the agents-only Item Name above) it sits right under the Serial No
+		# dropdown; for an agent it follows the Item Name. Both forms show it.
+		"fieldname": "custom_serial_not_available",
+		"required": 0,
+	},
+	{
+		# C1 (Ticket_new.docx): the caller's contact, filled from the customer's primary Contact
+		# when an agent picks the Customer (support/new_ticket.new_ticket_defaults), still editable.
+		"fieldname": "custom_contact_name",
+		"required": 0,
+		"placeholder": "Contact Name",
+	},
+	{
+		"fieldname": "custom_contact_mobile",
+		"required": 0,
+		"placeholder": "Contact Mobile",
+	},
+	{
+		"fieldname": "custom_contact_email",
+		"required": 0,
+		"placeholder": "Contact Email",
+	},
+	{
+		"fieldname": "custom_remarks",
+		"required": 0,
+		"placeholder": "Remarks",
+	},
+	{
 		# The agent's ticket sidebar only: it is set on save from the customer's Ship To address
 		# (Kolkata when none matches), never asked for on the New Ticket form (support/new_ticket.py
 		# drops it there). An agent may correct it in the sidebar, which re-routes the ticket.

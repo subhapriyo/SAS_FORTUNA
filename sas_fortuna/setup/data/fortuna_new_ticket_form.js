@@ -229,8 +229,21 @@ function setupForm({ doc, call, applyFilters }) {
 	const CUSTOMER = "custom_erpnext_customer";
 	const SERIAL = "custom_serial_no";
 	const ITEM_NAME = "custom_product_name"; // labelled "Item Name"
+	const CONTACT_NAME = "custom_contact_name";
+	const CONTACT_MOBILE = "custom_contact_mobile";
+	const CONTACT_EMAIL = "custom_contact_email";
 	const DEFAULTS_API = "sas_fortuna.support.new_ticket.new_ticket_defaults";
 	const ITEM_NAME_API = "sas_fortuna.support.new_ticket.serial_product";
+
+	// Fill the three Contact fields from the customer's primary Contact (Ticket_new.docx C1).
+	// A null/empty result clears them, so a fresh customer never keeps the last one's contact.
+	// The caller can still type over any field afterwards.
+	const setContact = (c) => {
+		c = c || {};
+		doc[CONTACT_NAME] = c.custom_contact_name || "";
+		doc[CONTACT_MOBILE] = c.custom_contact_mobile || "";
+		doc[CONTACT_EMAIL] = c.custom_contact_email || "";
+	};
 
 	// Serial No offers only these units; null switches the field off (Helpdesk does that for an
 	// empty or missing list). Never leave another customer's units on offer.
@@ -241,6 +254,7 @@ function setupForm({ doc, call, applyFilters }) {
 		latestCustomer = customer;
 		doc[SERIAL] = ""; // a unit belongs to one customer: start the choice again
 		showItemName("");
+		setContact(null); // clear until the lookup answers, so no stale contact lingers
 		if (!customer) return offerUnits(null);
 
 		let defaults = null;
@@ -251,6 +265,7 @@ function setupForm({ doc, call, applyFilters }) {
 		}
 		if (latestCustomer !== customer) return; // the agent picked another customer meanwhile
 		offerUnits(defaults && defaults.serials);
+		setContact(defaults && defaults.contact); // prefill the caller's contact from the customer
 	}
 
 	let latestSerial = null; // answers for an older pick are ignored
