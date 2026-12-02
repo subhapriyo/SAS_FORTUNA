@@ -352,6 +352,20 @@ class TestCustomerFirst(IntegrationTestCase):
 		):
 			self.assertIn(f, rows, f)
 			self.assertIsNone(rows[f].get("visible_to"), f)
+		# point 2: the checkbox sits right under the Serial No dropdown.
+		names = [f["fieldname"] for f in sd.TICKET_FORM_FIELDS]
+		self.assertEqual(names[names.index(SERIAL_FIELD) + 1], "custom_serial_not_available")
+
+	def test_desk_fields_follow_the_portal_order(self):
+		# Ticket_new.docx point 1: on the Desk form, the checkbox and Item Name are re-chained to
+		# sit Serial No -> Serial Number Not Available -> Item Name, matching the portal.
+		sd._order_ticket_fields()
+
+		def after(f):
+			return frappe.db.get_value("Custom Field", {"dt": "HD Ticket", "fieldname": f}, "insert_after")
+
+		self.assertEqual(after("custom_serial_not_available"), "custom_serial_no")
+		self.assertEqual(after("custom_product_name"), "custom_serial_not_available")
 
 	def test_defaults_are_for_agents_only(self):
 		with patch.object(new_ticket, "is_helpdesk_agent", return_value=False):
@@ -508,17 +522,26 @@ class TestCustomerFirst(IntegrationTestCase):
 
 	def test_setup_keeps_a_label_an_admin_chose(self):
 		cf = frappe.db.get_value("Custom Field", {"dt": "HD Ticket", "fieldname": "custom_product_name"})
+		# Custom Field edits don't roll back in this suite, so restore the label or it leaks into
+		# the other tests (e.g. test_ticket_keeps_the_item_name_of_its_unit). Cleanups run LIFO,
+		# so the set_value runs first and the cache clear after it.
+		self.addCleanup(frappe.clear_cache, doctype="HD Ticket")
+		self.addCleanup(frappe.db.set_value, "Custom Field", cf, "label", "Item Name")
 		frappe.db.set_value("Custom Field", cf, "label", "Model")
 		sd._item_name_label()
 		self.assertEqual(frappe.db.get_value("Custom Field", cf, "label"), "Model")
 
-	def test_product_name_sits_next_to_serial_no_for_agents(self):
+	def test_serial_fields_follow_the_portal_order(self):
+		# Ticket_new.docx point 2: Serial No, then "Serial Number Not Available", then Item Name.
 		names = [f["fieldname"] for f in sd.TICKET_FORM_FIELDS]
-		self.assertEqual(names.index("custom_product_name"), names.index(SERIAL_FIELD) + 1)
+		i = names.index(SERIAL_FIELD)
+		self.assertEqual(names[i + 1], "custom_serial_not_available")
+		self.assertEqual(names[i + 2], "custom_product_name")
 		self.assertEqual(_rows(sd.TICKET_FORM_FIELDS)["custom_product_name"].get("visible_to"), "Agents")
 
 	def test_setup_puts_a_new_row_after_its_neighbour(self):
-		# A site that already has the template gets Product Name next to Serial No, not at the end.
+		# A site that already has the template gets Item Name re-inserted right after the row it
+		# follows in TICKET_FORM_FIELDS (now the "Serial Number Not Available" checkbox), not at the end.
 		template = frappe.get_doc("HD Ticket Template", "Default")
 		for row in [r for r in template.fields if r.fieldname == "custom_product_name"]:
 			template.remove(row)
@@ -527,7 +550,24 @@ class TestCustomerFirst(IntegrationTestCase):
 		rows = frappe.get_all(
 			"HD Ticket Template Field", filters={"parent": "Default"}, pluck="fieldname", order_by="idx"
 		)
-		self.assertEqual(rows[rows.index(SERIAL_FIELD) + 1], "custom_product_name")
+		self.assertEqual(rows[rows.index("custom_serial_not_available") + 1], "custom_product_name")
+
+	def test_setup_reorders_a_moved_field(self):
+		# A site whose template still has the "not available" checkbox in its old place (after Item
+		# Name) gets it moved to right under Serial No the next time setup runs.
+		sd._helpdesk_ticket_form()  # make sure every managed row is present
+		template = frappe.get_doc("HD Ticket Template", "Default")
+		checkbox = next(r for r in template.fields if r.fieldname == "custom_serial_not_available")
+		template.fields.remove(checkbox)
+		template.fields.append(checkbox)  # shove it to the end, out of order
+		for idx, row in enumerate(template.fields, 1):
+			row.idx = idx
+		template.save(ignore_permissions=True)
+		sd._helpdesk_ticket_form()
+		rows = frappe.get_all(
+			"HD Ticket Template Field", filters={"parent": "Default"}, pluck="fieldname", order_by="idx"
+		)
+		self.assertEqual(rows[rows.index(SERIAL_FIELD) + 1], "custom_serial_not_available")
 
 	def test_agents_see_product_name_read_only(self):
 		sd._helpdesk_ticket_form()
