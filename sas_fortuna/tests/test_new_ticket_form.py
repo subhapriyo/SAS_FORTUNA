@@ -243,7 +243,8 @@ class TestCustomerFirst(IntegrationTestCase):
 	def test_defaults_for_a_customer(self):
 		with patch.object(new_ticket, "is_helpdesk_agent", return_value=True):
 			got = new_ticket.new_ticket_defaults(self.customer)
-		self.assertEqual(got, {"serials": [self.mine]})  # never another customer's unit
+		self.assertEqual(got["serials"], [self.mine])  # never another customer's unit
+		self.assertEqual(got["contact"], {})  # this customer has no primary Contact
 
 	def test_defaults_also_match_the_standard_customer_field(self):
 		# A unit sold through an invoice / delivery carries the standard Serial No.customer, not
@@ -302,8 +303,99 @@ class TestCustomerFirst(IntegrationTestCase):
 		with patch.object(new_ticket, "is_helpdesk_agent", return_value=True):
 			for blank in (None, ""):
 				got = new_ticket.new_ticket_defaults(blank)
-				self.assertEqual(got, {"serials": []}, repr(blank))
+				self.assertEqual(got, {"serials": [], "contact": {}}, repr(blank))
 		self.assertTrue(unsold)
+
+	def test_defaults_include_the_customers_primary_contact(self):
+		# Ticket_new.docx C1: picking the customer fills the caller's contact from the customer's
+		# primary Contact (name, mobile, e-mail). Each part is left out when blank.
+		cust = _customer("ZZ NT ContactCust").name
+		contact = frappe.get_doc(
+			{
+				"doctype": "Contact",
+				"first_name": "Zz",
+				"last_name": "Caller",
+				"links": [{"link_doctype": "Customer", "link_name": cust}],
+			}
+		).insert(ignore_permissions=True)
+		# mobile_no / email_id are the Contact's primary-phone and primary-email summary columns
+		# (set from child rows in real use); write them directly here, which is what the lookup reads.
+		frappe.db.set_value(
+			"Contact", contact.name, {"mobile_no": "+91 90000 11111", "email_id": "zzcaller@example.com"}
+		)
+		frappe.db.set_value("Customer", cust, "customer_primary_contact", contact.name)
+		with patch.object(new_ticket, "is_helpdesk_agent", return_value=True):
+			got = new_ticket.new_ticket_defaults(cust)["contact"]
+		self.assertEqual(
+			got,
+			{
+				"custom_contact_name": "Zz Caller",
+				"custom_contact_mobile": "+91 90000 11111",
+				"custom_contact_email": "zzcaller@example.com",
+			},
+		)
+
+	def test_contact_is_empty_without_a_primary_contact(self):
+		# No primary Contact on the customer -> nothing to prefill; the caller types it in.
+		self.assertEqual(new_ticket.customer_contact(self.customer), {})
+
+	def test_new_ticket_form_adds_the_doc_fields(self):
+		# "Serial Number Available?" (Yes/No) leads the serial block on the customer portal, right
+		# before Serial No. The Contact fields and Remarks are agent-view only (workflow doc page 2)
+		# -- a portal customer is known from their login, so their contact is attached on save.
+		rows = _rows(sd.TICKET_FORM_FIELDS)
+		self.assertIn("custom_serial_available", rows)
+		self.assertIsNone(rows["custom_serial_available"].get("visible_to"))  # customers see it
+		for f in ("custom_contact_name", "custom_contact_mobile", "custom_contact_email", "custom_remarks"):
+			self.assertEqual(rows[f].get("visible_to"), "Agents", f)  # agent view only
+		# the dropdown sits right before the Serial No dropdown.
+		names = [f["fieldname"] for f in sd.TICKET_FORM_FIELDS]
+		self.assertEqual(names[names.index(SERIAL_FIELD) - 1], "custom_serial_available")
+
+	def test_serial_fallback_fields_on_the_customer_portal(self):
+		# Workflow doc page 1: answering "No" to Serial Number Available? reveals Service Basis +
+		# Invoice No + Invoice Date so the sale can be found. They are customer-visible, and sit
+		# after the Serial No block; the HD Ticket fields carry depends_on the dropdown.
+		rows = _rows(sd.TICKET_FORM_FIELDS)
+		for f in ("custom_service_basis", "custom_manual_invoice_no", "custom_manual_invoice_date"):
+			self.assertIn(f, rows, f)
+			self.assertIsNone(rows[f].get("visible_to"), f)  # customers see them
+		names = [f["fieldname"] for f in sd.TICKET_FORM_FIELDS]
+		j = names.index("custom_service_basis")
+		self.assertEqual(
+			names[j : j + 3],
+			["custom_service_basis", "custom_manual_invoice_no", "custom_manual_invoice_date"],
+		)
+		self.assertGreater(j, names.index("custom_serial_available"))  # after the dropdown
+
+	def test_customers_do_not_see_the_contact_fields(self):
+		# The contact group and Remarks are agent-view only (workflow doc): the customer portal
+		# New Ticket never shows them, but the "Serial Number Available?" dropdown stays.
+		from helpdesk.ticket_fields import TicketFields
+
+		sd._helpdesk_ticket_form()
+		with patch("helpdesk.ticket_fields.is_agent", return_value=False):
+			shown = [f.fieldname for f in TicketFields("Default").get_layout()]
+		for f in ("custom_contact_name", "custom_contact_mobile", "custom_contact_email", "custom_remarks"):
+			self.assertNotIn(f, shown, f)
+		self.assertIn("custom_serial_available", shown)
+
+	def test_desk_fields_follow_the_portal_order(self):
+		# Ticket_new.docx point 1: the Desk Product & Warranty tab is laid out like the portal --
+		# Customer leads, then the serial block (Serial Number Available? -> Serial No -> Item Name),
+		# the contact group (after custom_contact_cb) and the coverage group (after custom_product_cb).
+		sd._create_custom_fields()  # make sure every field, incl. the new ones, exists
+		sd._order_ticket_fields()
+
+		def after(f):
+			return frappe.db.get_value("Custom Field", {"dt": "HD Ticket", "fieldname": f}, "insert_after")
+
+		self.assertEqual(after("custom_erpnext_customer"), "custom_product_tab")
+		self.assertEqual(after("custom_serial_available"), "custom_product_model")
+		self.assertEqual(after("custom_serial_no"), "custom_serial_available")
+		self.assertEqual(after("custom_product_name"), "custom_serial_no")
+		self.assertEqual(after("custom_contact_name"), "custom_contact_cb")
+		self.assertEqual(after("custom_support_type"), "custom_product_cb")
 
 	def test_defaults_are_for_agents_only(self):
 		with patch.object(new_ticket, "is_helpdesk_agent", return_value=False):
@@ -460,17 +552,26 @@ class TestCustomerFirst(IntegrationTestCase):
 
 	def test_setup_keeps_a_label_an_admin_chose(self):
 		cf = frappe.db.get_value("Custom Field", {"dt": "HD Ticket", "fieldname": "custom_product_name"})
+		# Custom Field edits don't roll back in this suite, so restore the label or it leaks into
+		# the other tests (e.g. test_ticket_keeps_the_item_name_of_its_unit). Cleanups run LIFO,
+		# so the set_value runs first and the cache clear after it.
+		self.addCleanup(frappe.clear_cache, doctype="HD Ticket")
+		self.addCleanup(frappe.db.set_value, "Custom Field", cf, "label", "Item Name")
 		frappe.db.set_value("Custom Field", cf, "label", "Model")
 		sd._item_name_label()
 		self.assertEqual(frappe.db.get_value("Custom Field", cf, "label"), "Model")
 
-	def test_product_name_sits_next_to_serial_no_for_agents(self):
+	def test_serial_fields_follow_the_portal_order(self):
+		# The serial block reads Serial Number Available? -> Serial No -> Item Name.
 		names = [f["fieldname"] for f in sd.TICKET_FORM_FIELDS]
-		self.assertEqual(names.index("custom_product_name"), names.index(SERIAL_FIELD) + 1)
+		i = names.index(SERIAL_FIELD)
+		self.assertEqual(names[i - 1], "custom_serial_available")
+		self.assertEqual(names[i + 1], "custom_product_name")
 		self.assertEqual(_rows(sd.TICKET_FORM_FIELDS)["custom_product_name"].get("visible_to"), "Agents")
 
 	def test_setup_puts_a_new_row_after_its_neighbour(self):
-		# A site that already has the template gets Product Name next to Serial No, not at the end.
+		# A site that already has the template gets Item Name re-inserted right after the row it
+		# follows in TICKET_FORM_FIELDS (the Serial No dropdown), not at the end.
 		template = frappe.get_doc("HD Ticket Template", "Default")
 		for row in [r for r in template.fields if r.fieldname == "custom_product_name"]:
 			template.remove(row)
@@ -480,6 +581,23 @@ class TestCustomerFirst(IntegrationTestCase):
 			"HD Ticket Template Field", filters={"parent": "Default"}, pluck="fieldname", order_by="idx"
 		)
 		self.assertEqual(rows[rows.index(SERIAL_FIELD) + 1], "custom_product_name")
+
+	def test_setup_reorders_a_moved_field(self):
+		# A site whose template has the "Serial Number Available?" dropdown out of place gets it
+		# moved back to right before Serial No (after Ticket Type) the next time setup runs.
+		sd._helpdesk_ticket_form()  # make sure every managed row is present
+		template = frappe.get_doc("HD Ticket Template", "Default")
+		dropdown = next(r for r in template.fields if r.fieldname == "custom_serial_available")
+		template.fields.remove(dropdown)
+		template.fields.append(dropdown)  # shove it to the end, out of order
+		for idx, row in enumerate(template.fields, 1):
+			row.idx = idx
+		template.save(ignore_permissions=True)
+		sd._helpdesk_ticket_form()
+		rows = frappe.get_all(
+			"HD Ticket Template Field", filters={"parent": "Default"}, pluck="fieldname", order_by="idx"
+		)
+		self.assertEqual(rows[rows.index(SERIAL_FIELD) - 1], "custom_serial_available")
 
 	def test_agents_see_product_name_read_only(self):
 		sd._helpdesk_ticket_form()

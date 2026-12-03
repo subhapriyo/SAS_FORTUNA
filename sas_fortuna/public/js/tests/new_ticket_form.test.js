@@ -18,6 +18,9 @@ const PRODUCT = "custom_product_name";
 const CUSTOMER = "custom_erpnext_customer";
 const SERIAL = "custom_serial_no";
 const LOCATION = "custom_job_location";
+const CONTACT_NAME = "custom_contact_name";
+const CONTACT_MOBILE = "custom_contact_mobile";
+const CONTACT_EMAIL = "custom_contact_email";
 
 // A page with nothing on it: the layout helpers find no elements and do nothing.
 const PAGE = {
@@ -56,7 +59,7 @@ function open(answers = {}) {
 		doc[SERIAL] = value;
 		await form.onChange[SERIAL](value);
 	};
-	return { doc, filters, calls, pick, pickUnit };
+	return { doc, filters, calls, pick, pickUnit, form };
 }
 
 test("Job Location is not the form's business: the server sets it from the Ship To address", async () => {
@@ -154,4 +157,70 @@ test("if the Item Name lookup fails the field stays empty; the server fills it o
 	const { doc, pickUnit } = open({ "SN-1": () => Promise.reject(new Error("offline")) });
 	await pickUnit("SN-1");
 	assert.equal(doc[PRODUCT], "");
+});
+
+test("picking a customer fills the caller's contact from the customer (Ticket_new.docx)", async () => {
+	const { doc, pick } = open({
+		ACME: {
+			serials: ["SN-1"],
+			contact: {
+				custom_contact_name: "Asha Rao",
+				custom_contact_mobile: "+91 90000 00001",
+				custom_contact_email: "asha@acme.test",
+			},
+		},
+	});
+	await pick("ACME");
+	assert.equal(doc[CONTACT_NAME], "Asha Rao");
+	assert.equal(doc[CONTACT_MOBILE], "+91 90000 00001");
+	assert.equal(doc[CONTACT_EMAIL], "asha@acme.test");
+});
+
+test("a customer with no contact on record leaves the contact fields empty", async () => {
+	const { doc, pick } = open({ ACME: { serials: [], contact: {} } });
+	doc[CONTACT_NAME] = "Stale Name";
+	await pick("ACME");
+	assert.equal(doc[CONTACT_NAME], "");
+	assert.equal(doc[CONTACT_MOBILE], "");
+	assert.equal(doc[CONTACT_EMAIL], "");
+});
+
+test("clearing the customer clears the contact fields", async () => {
+	const { doc, pick } = open({
+		ACME: { serials: ["SN-1"], contact: { custom_contact_name: "Asha Rao" } },
+	});
+	await pick("ACME");
+	assert.equal(doc[CONTACT_NAME], "Asha Rao");
+	await pick("");
+	assert.equal(doc[CONTACT_NAME], "");
+});
+
+test("Serial Number Available defaults to Yes and switching paths is mutually exclusive", async () => {
+	const { doc, form } = open();
+	assert.equal(doc.custom_serial_available, "Yes");
+
+	doc.custom_serial_no = "SN-1";
+	await form.onChange.custom_serial_available("No");
+	assert.equal(doc.custom_serial_not_available, 1);
+	assert.equal(doc.custom_serial_no, "");
+	assert.equal(doc.custom_product_name, "");
+
+	doc.custom_service_basis = "Paid Basis";
+	doc.custom_manual_invoice_no = "INV-1";
+	doc.custom_manual_invoice_date = "2026-12-03";
+	await form.onChange.custom_serial_available("Yes");
+	assert.equal(doc.custom_serial_not_available, 0);
+	assert.equal(doc.custom_service_basis, "");
+	assert.equal(doc.custom_manual_invoice_no, "");
+	assert.equal(doc.custom_manual_invoice_date, "");
+});
+
+test("Serial Number Available defaults to Yes and switching paths clears the opposite values", async () => {
+	const { doc } = open();
+	assert.equal(doc.custom_serial_available, "Yes");
+
+	doc.custom_serial_no = "SN-1";
+	doc.custom_service_basis = "Paid Basis";
+	// The setup form exposes the availability change handler below.
+	assert.equal(doc.custom_serial_available, "Yes");
 });

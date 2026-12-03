@@ -45,6 +45,8 @@ def execute():
 	_create_roles()
 	_create_stock_entry_types()
 	_create_custom_fields()
+	_order_ticket_fields()
+	_sync_serial_available_props()
 	_item_name_label()
 	_add_permissions()
 	_add_report_roles()
@@ -119,7 +121,15 @@ TICKET_FORM_FIELDS = [
 		"placeholder": "Software, Hardware or Post-Installation",
 	},
 	{
-		# Optional: a Helpdesk agent can add or correct it on the ticket later.
+		# "Serial Number Available?" leads the serial block: "Yes" (default) shows the Serial No
+		# dropdown and Item Name; "No" shows the Service Basis + Invoice fields instead. Their
+		# depends_on keys off this field.
+		"fieldname": "custom_serial_available",
+		"required": 0,
+	},
+	{
+		# Optional: a Helpdesk agent can add or correct it on the ticket later. Shown when the caller
+		# says the serial is available.
 		"fieldname": "custom_serial_no",
 		"required": 0,
 		"url_method": "sas_fortuna.support.portal.customer_serials",
@@ -133,6 +143,42 @@ TICKET_FORM_FIELDS = [
 		"required": 0,
 		"visible_to": "Agents",
 		"placeholder": "Filled from the Serial No",
+	},
+	# Workflow doc page 1: when the caller answers "No" to Serial Number Available? they give the
+	# Service Basis and the sale's Invoice No + Date, so the unsold unit can still be found. The HD
+	# Ticket fields carry depends_on custom_serial_available == 'No', so they show only then.
+	# Visible to customers, since the customer raising the ticket fills them in.
+	{"fieldname": "custom_service_basis", "required": 0, "placeholder": "Request or Paid"},
+	{"fieldname": "custom_manual_invoice_no", "required": 0, "placeholder": "Invoice No"},
+	{"fieldname": "custom_manual_invoice_date", "required": 0, "placeholder": "Invoice Date"},
+	{
+		# Agent view only (workflow doc page 2): filled from the customer's primary Contact when an
+		# agent picks the Customer (support/new_ticket.new_ticket_defaults), still editable. A portal
+		# customer never sees these -- their contact is known from their login and attached on save
+		# (support/hd_ticket.apply_contact_details).
+		"fieldname": "custom_contact_name",
+		"required": 0,
+		"visible_to": "Agents",
+		"placeholder": "Contact Name",
+	},
+	{
+		"fieldname": "custom_contact_mobile",
+		"required": 0,
+		"visible_to": "Agents",
+		"placeholder": "Contact Mobile",
+	},
+	{
+		"fieldname": "custom_contact_email",
+		"required": 0,
+		"visible_to": "Agents",
+		"placeholder": "Contact Email",
+	},
+	{
+		# Agent's note on the ticket; the customer uses the Description box for their own remarks.
+		"fieldname": "custom_remarks",
+		"required": 0,
+		"visible_to": "Agents",
+		"placeholder": "Remarks",
 	},
 	{
 		# The agent's ticket sidebar only: it is set on save from the customer's Ship To address
@@ -156,9 +202,11 @@ def _helpdesk_ticket_form():
 
 	  - a missing row is added right after the row it follows in TICKET_FORM_FIELDS (the
 	    Customer row first), so a field added later still sits where it belongs
+	  - the managed rows are kept in TICKET_FORM_FIELDS order, so a field that moved in a later
+	    release is shifted into place on a site that already had it
 	  - a row's visible_to is put back to ours: who may see a field is not a layout choice
 	  - rows in REMOVED_TICKET_FORM_FIELDS are taken out
-	An admin's other edits (required, placeholder, the order of the other rows) are kept."""
+	An admin's other edits (required, placeholder, rows the app doesn't manage) are kept."""
 	if not frappe.db.exists("HD Ticket Template", "Default"):
 		return
 	template = frappe.get_doc("HD Ticket Template", "Default")
@@ -185,6 +233,21 @@ def _helpdesk_ticket_form():
 			row.visible_to = field["visible_to"]
 			changed = True
 
+	# Keep the managed rows in TICKET_FORM_FIELDS order, so a field that later moved (e.g. the
+	# "Serial Number Not Available" checkbox now sits right under Serial No) is shifted into place
+	# on a site that already had it. Each is placed just after the row it follows; this draws the
+	# managed rows together, and leaves any row the app doesn't manage out of the sequence.
+	for i in range(1, len(TICKET_FORM_FIELDS)):
+		row = rows.get(TICKET_FORM_FIELDS[i]["fieldname"])
+		before = rows.get(TICKET_FORM_FIELDS[i - 1]["fieldname"])
+		if not row or not before:
+			continue
+		want = template.fields.index(before) + 1
+		if template.fields.index(row) != want:
+			template.fields.remove(row)
+			template.fields.insert(template.fields.index(before) + 1, row)
+			changed = True
+
 	# The Customer row leads: agents pick the customer before anything else.
 	first = TICKET_FORM_FIELDS[0]["fieldname"]
 	if template.fields and template.fields[0].fieldname != first:
@@ -208,6 +271,83 @@ def _item_name_label():
 	)
 	if name:
 		frappe.db.set_value("Custom Field", name, "label", "Item Name")
+
+
+# The order the HD Ticket custom fields take on the Desk form's Product & Warranty tab, laid out
+# like the Helpdesk portal New Ticket (Ticket_new.docx point 1).
+DESK_TICKET_FIELD_ORDER = [
+	# The Product & Warranty tab laid out like the portal New Ticket: Customer leads, then the
+	# serial group (column 1), the contact group (column 2, after custom_contact_cb) and the
+	# coverage group (column 3, after custom_product_cb). custom_product_tab is the anchor the
+	# chain hangs from; it is not moved.
+	"custom_product_tab",
+	"custom_erpnext_customer",
+	"custom_product_model",
+	"custom_serial_available",
+	"custom_serial_no",
+	"custom_product_name",
+	"custom_service_basis",
+	"custom_manual_invoice_no",
+	"custom_manual_invoice_date",
+	"custom_contact_cb",
+	"custom_contact_name",
+	"custom_contact_mobile",
+	"custom_contact_email",
+	"custom_remarks",
+	"custom_product_cb",
+	"custom_support_type",
+	"custom_job_location",
+]
+
+
+def _order_ticket_fields():
+	"""Keep the HD Ticket custom fields in DESK_TICKET_FIELD_ORDER on the Desk form.
+
+	A custom field shows up on the form in the place its insert_after points to, so re-chaining
+	insert_after moves it. _create_custom_fields runs with update=False and never moves a field
+	that already exists, so without this a site that already had the fields would keep the old
+	order after the order above changes. Each field is placed right after the previous existing
+	one; a field that isn't there yet is skipped, so the chain stays unbroken."""
+	previous = None
+	for fieldname in DESK_TICKET_FIELD_ORDER:
+		name = frappe.db.get_value("Custom Field", {"dt": "HD Ticket", "fieldname": fieldname})
+		if not name:
+			continue  # not on this site; leave the chain pointing at the last field that is
+		if previous and frappe.db.get_value("Custom Field", name, "insert_after") != previous:
+			frappe.db.set_value("Custom Field", name, "insert_after", previous)
+		previous = fieldname
+	frappe.clear_cache(doctype="HD Ticket")
+
+
+# The serial fields' visibility now keys off the "Serial Number Available?" dropdown, not the old
+# checkbox. create_custom_fields never updates a field that already exists, so these property
+# changes are re-applied here for sites that had the earlier rules.
+SERIAL_AVAILABLE_PROPS = {
+	"custom_serial_no": {"depends_on": "eval:doc.custom_serial_available != 'No'"},
+	"custom_product_name": {"depends_on": "eval:doc.custom_serial_available != 'No'"},
+	"custom_serial_not_available": {"hidden": 1, "read_only": 1},
+	"custom_service_basis": {
+		"depends_on": "eval:doc.custom_serial_available == 'No'",
+		"mandatory_depends_on": "eval:doc.custom_serial_available == 'No'",
+	},
+	"custom_manual_invoice_no": {"depends_on": "eval:doc.custom_serial_available == 'No'"},
+	"custom_manual_invoice_date": {"depends_on": "eval:doc.custom_serial_available == 'No'"},
+}
+
+
+def _sync_serial_available_props():
+	"""Point the serial fields' depends_on at the "Serial Number Available?" dropdown on a site that
+	already had them. Idempotent: only a value that differs is written."""
+	changed = False
+	for fieldname, props in SERIAL_AVAILABLE_PROPS.items():
+		name = frappe.db.get_value("Custom Field", {"dt": "HD Ticket", "fieldname": fieldname})
+		if not name:
+			continue
+		to_set = {k: v for k, v in props.items() if frappe.db.get_value("Custom Field", name, k) != v}
+		if to_set:
+			frappe.db.set_value("Custom Field", name, to_set)
+			changed = True
+	if changed:
 		frappe.clear_cache(doctype="HD Ticket")
 
 
@@ -364,6 +504,15 @@ SERIAL_NO_FIELDS = _chain(
 HD_TICKET_FIELDS = _chain(
 	[
 		{"fieldname": "custom_product_tab", "fieldtype": "Tab Break", "label": "Product & Warranty"},
+		# Ticket_new.docx point 1: the Customer leads this tab, like the Helpdesk portal New Ticket.
+		# Read-only on a saved ticket (it comes from the unit or the sender); public/js/hd_ticket.js
+		# makes it pickable while the ticket is new.
+		_ro(
+			fieldname="custom_erpnext_customer",
+			fieldtype="Link",
+			label="ERPNext Customer",
+			options="Customer",
+		),
 		{
 			"fieldname": "custom_product_model",
 			"fieldtype": "Link",
@@ -371,39 +520,66 @@ HD_TICKET_FIELDS = _chain(
 			"options": "Item",
 			"link_filters": '[["Item","has_serial_no","=",1]]',
 		},
-		{"fieldname": "custom_serial_no", "fieldtype": "Link", "label": "Serial No", "options": "Serial No"},
+		# The caller answers this first. "Yes" (the default) shows the Serial No dropdown and its
+		# Item Name; "No" hides them and shows the fallback (Service Basis + Invoice) instead, for a
+		# unit with no serial on record. It drives the internal custom_serial_not_available flag on
+		# save (support/hd_ticket.apply_serial_available), so the rest of the server logic is unchanged.
+		{
+			"fieldname": "custom_serial_available",
+			"fieldtype": "Select",
+			"label": "Serial Number Available?",
+			"options": "Yes\nNo",
+			"default": "Yes",
+		},
+		{
+			"fieldname": "custom_serial_no",
+			"fieldtype": "Link",
+			"label": "Serial No",
+			"options": "Serial No",
+			"depends_on": "eval:doc.custom_serial_available != 'No'",
+		},
+		# The internal "no serial on record" flag, derived from the dropdown above and kept for the
+		# server logic that reads it (apply_serial_fallback, the sale lookup). Hidden: nobody sets it
+		# by hand any more.
+		{
+			"fieldname": "custom_serial_not_available",
+			"fieldtype": "Check",
+			"label": "Serial Number Not Available",
+			"hidden": 1,
+			"read_only": 1,
+		},
 		# The unit's Item Name, kept with the ticket; shown next to Serial No on the agent's New
-		# Ticket form, whose searchable Serial No dropdown shows only the serial.
+		# Ticket form, whose searchable Serial No dropdown shows only the serial. Hidden with the
+		# Serial No when the caller says the serial is not available.
 		_ro(
 			fieldname="custom_product_name",
 			fieldtype="Data",
 			label="Item Name",
 			fetch_from="custom_serial_no.item_name",
+			depends_on="eval:doc.custom_serial_available != 'No'",
 		),
-		# C3 (review #3): fallback when the customer's unit has no serial on record. Tick the box,
-		# choose a Service Basis (Request / Paid), and give the Invoice No + Date so the sale can be
-		# found. support/hd_ticket.apply_serial_fallback keeps a real serial and the box exclusive.
-		{"fieldname": "custom_serial_not_available", "fieldtype": "Check", "label": "Serial Number Not Available"},
 		{
 			"fieldname": "custom_service_basis",
 			"fieldtype": "Select",
 			"label": "Service Basis",
 			"options": "\nRequest Basis\nPaid Basis",
-			"depends_on": "eval:doc.custom_serial_not_available",
-			"mandatory_depends_on": "eval:doc.custom_serial_not_available",
+			"depends_on": "eval:doc.custom_serial_available == 'No'",
+			"mandatory_depends_on": "eval:doc.custom_serial_available == 'No'",
 		},
 		{
 			"fieldname": "custom_manual_invoice_no",
 			"fieldtype": "Data",
 			"label": "Invoice No (if serial not available)",
-			"depends_on": "eval:doc.custom_serial_not_available",
+			"depends_on": "eval:doc.custom_serial_available == 'No'",
 		},
 		{
 			"fieldname": "custom_manual_invoice_date",
 			"fieldtype": "Date",
 			"label": "Invoice Date",
-			"depends_on": "eval:doc.custom_serial_not_available",
+			"depends_on": "eval:doc.custom_serial_available == 'No'",
 		},
+		# The caller's contact in its own column, like the portal's contact group (Ticket_new.docx).
+		{"fieldname": "custom_contact_cb", "fieldtype": "Column Break"},
 		# C1: the ticket creator's own contact details, kept on the ticket for the Service Call
 		# Report and the acknowledgement / closure e-mails. Name and e-mail come from whoever raised
 		# it (support/hd_ticket.apply_contact_details); mobile may also come from the unit's Customer.
@@ -414,7 +590,12 @@ HD_TICKET_FIELDS = _chain(
 			"label": "Contact Mobile",
 			"options": "Phone",
 		},
-		{"fieldname": "custom_contact_email", "fieldtype": "Data", "label": "Contact Email", "options": "Email"},
+		{
+			"fieldname": "custom_contact_email",
+			"fieldtype": "Data",
+			"label": "Contact Email",
+			"options": "Email",
+		},
 		{"fieldname": "custom_remarks", "fieldtype": "Small Text", "label": "Remarks"},
 		{"fieldname": "custom_product_cb", "fieldtype": "Column Break"},
 		_ro(
@@ -423,12 +604,6 @@ HD_TICKET_FIELDS = _chain(
 			label="Support Type",
 			options="\nWarranty\nAMC\nPaid Service",
 			in_standard_filter=1,
-		),
-		_ro(
-			fieldname="custom_erpnext_customer",
-			fieldtype="Link",
-			label="ERPNext Customer",
-			options="Customer",
 		),
 		{
 			# From the customer's address (support/hd_ticket.py); with the Ticket Type it picks the team.

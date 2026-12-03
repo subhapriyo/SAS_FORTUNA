@@ -25,25 +25,28 @@ def _ticket(**values):
 class TestFallbackFields(IntegrationTestCase):
 	def test_fields_exist_with_basis_mandatory_when_flagged(self):
 		meta = frappe.get_meta("HD Ticket")
-		self.assertTrue(meta.has_field("custom_serial_not_available"))
+		self.assertTrue(meta.has_field("custom_serial_available"))  # the Yes/No driver
+		self.assertTrue(meta.has_field("custom_serial_not_available"))  # the internal flag
 		self.assertTrue(meta.has_field("custom_manual_invoice_no"))
 		self.assertTrue(meta.has_field("custom_manual_invoice_date"))
 		basis = meta.get_field("custom_service_basis")
 		self.assertEqual(basis.fieldtype, "Select")
 		self.assertIn("Request Basis", basis.options)
 		self.assertIn("Paid Basis", basis.options)
-		self.assertIn("custom_serial_not_available", basis.mandatory_depends_on)
+		# Service Basis is required (and shows) only when the caller says the serial is NOT available.
+		self.assertIn("custom_serial_available", basis.mandatory_depends_on)
 
 
 class TestFallbackBehaviour(IntegrationTestCase):
 	def test_basis_is_required_when_the_box_is_ticked(self):
-		# Enforced on the server (apply_serial_fallback), independent of the form's mandatory rule.
+		# Answering "No" to Serial Number Available? flags not-available; without a Service Basis the
+		# server (apply_serial_fallback) throws, independent of the form's mandatory rule.
 		with self.assertRaises(frappe.ValidationError):
-			_ticket(custom_serial_not_available=1)  # no Service Basis
+			_ticket(custom_serial_available="No")  # no Service Basis
 
 	def test_ticket_saves_with_a_basis_and_keeps_the_manual_invoice(self):
 		t = _ticket(
-			custom_serial_not_available=1,
+			custom_serial_available="No",
 			custom_service_basis="Paid Basis",
 			custom_manual_invoice_no="SI-2023-100",
 			custom_manual_invoice_date="2023-04-01",
@@ -62,4 +65,19 @@ class TestFallbackBehaviour(IntegrationTestCase):
 			custom_serial_no=None, custom_serial_not_available=1, custom_service_basis="Request Basis"
 		)
 		hd_ticket.apply_serial_fallback(doc)
+		self.assertEqual(doc.custom_serial_not_available, 1)
+
+	def test_the_dropdown_drives_the_flag(self):
+		# "Serial Number Available?" = No sets the internal not-available flag; "Yes" clears it.
+		doc = frappe._dict(custom_serial_available="No", custom_serial_not_available=0)
+		hd_ticket.apply_serial_available(doc)
+		self.assertEqual(doc.custom_serial_not_available, 1)
+		doc = frappe._dict(custom_serial_available="Yes", custom_serial_not_available=1)
+		hd_ticket.apply_serial_available(doc)
+		self.assertEqual(doc.custom_serial_not_available, 0)
+
+	def test_a_blank_dropdown_leaves_the_flag_alone(self):
+		# Older tickets and a flag set directly (imports, scripts) have no dropdown value: untouched.
+		doc = frappe._dict(custom_serial_available=None, custom_serial_not_available=1)
+		hd_ticket.apply_serial_available(doc)
 		self.assertEqual(doc.custom_serial_not_available, 1)

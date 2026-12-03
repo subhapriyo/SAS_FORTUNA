@@ -61,6 +61,7 @@ def validate(doc, method=None):
 
 	apply_issue_subject(doc)
 	apply_serial_details(doc)
+	apply_serial_available(doc)  # derive the not-available flag from the "Serial Number Available?" choice
 	apply_serial_fallback(doc)  # C3: handle "serial not available" (basis + manual invoice)
 	apply_customer_from_sender(doc)  # after the serial: the unit's owner wins
 	apply_contact_details(doc)  # C1: creator's name / mobile / e-mail, for the report and e-mails
@@ -344,6 +345,16 @@ def apply_serial_details(doc):
 # ---------------------------------------------------------------------------
 # C3 (review #3)  Serial not available: service basis + manual invoice
 # ---------------------------------------------------------------------------
+def apply_serial_available(doc):
+	"""Drive the internal custom_serial_not_available flag from the "Serial Number Available?"
+	dropdown, so apply_serial_fallback and the sale lookup can keep reading one flag. Only acts when
+	the dropdown has a value, so older tickets and a flag set directly (imports, scripts) are left
+	as they are. "No" means not available; anything else means available."""
+	choice = doc.get("custom_serial_available")
+	if choice:
+		doc.custom_serial_not_available = 1 if choice == "No" else 0
+
+
 def apply_serial_fallback(doc):
 	"""Keep a real serial and the "Serial Number Not Available" box mutually exclusive.
 

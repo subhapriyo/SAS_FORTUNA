@@ -33,6 +33,13 @@
 //                  Helpdesk's Vue keeps them), and Helpdesk's own "Description" label gives way
 //                  to ours
 function setupForm({ doc, call, applyFilters }) {
+	const SERIAL_AVAILABLE = "custom_serial_available";
+	const SERIAL_NOT_AVAILABLE = "custom_serial_not_available";
+	const SERVICE_BASIS = "custom_service_basis";
+	const MANUAL_INVOICE_NO = "custom_manual_invoice_no";
+	const MANUAL_INVOICE_DATE = "custom_manual_invoice_date";
+	if (!doc[SERIAL_AVAILABLE]) doc[SERIAL_AVAILABLE] = "Yes";
+
 	const FIELD = "custom_issue_subject";
 	const OTHERS = "Others";
 	const SUBJECTS_API = "sas_fortuna.support.portal.ticket_subjects_by_type";
@@ -229,18 +236,33 @@ function setupForm({ doc, call, applyFilters }) {
 	const CUSTOMER = "custom_erpnext_customer";
 	const SERIAL = "custom_serial_no";
 	const ITEM_NAME = "custom_product_name"; // labelled "Item Name"
+	const CONTACT_NAME = "custom_contact_name";
+	const CONTACT_MOBILE = "custom_contact_mobile";
+	const CONTACT_EMAIL = "custom_contact_email";
 	const DEFAULTS_API = "sas_fortuna.support.new_ticket.new_ticket_defaults";
 	const ITEM_NAME_API = "sas_fortuna.support.new_ticket.serial_product";
 
+	// Fill the three Contact fields from the customer's primary Contact (Ticket_new.docx C1).
+	// A null/empty result clears them, so a fresh customer never keeps the last one's contact.
+	// The caller can still type over any field afterwards.
+	const setContact = (c) => {
+		c = c || {};
+		doc[CONTACT_NAME] = c.custom_contact_name || "";
+		doc[CONTACT_MOBILE] = c.custom_contact_mobile || "";
+		doc[CONTACT_EMAIL] = c.custom_contact_email || "";
+	};
+
 	// Serial No offers only these units; null switches the field off (Helpdesk does that for an
 	// empty or missing list). Never leave another customer's units on offer.
-	const offerUnits = (serials) => applyFilters(SERIAL, serials && serials.length ? serials : null);
+	const offerUnits = (serials) =>
+		applyFilters(SERIAL, serials && serials.length ? serials : null);
 
 	let latestCustomer = null; // answers for an older pick are ignored
 	async function fillFromCustomer(customer) {
 		latestCustomer = customer;
 		doc[SERIAL] = ""; // a unit belongs to one customer: start the choice again
 		showItemName("");
+		setContact(null); // clear until the lookup answers, so no stale contact lingers
 		if (!customer) return offerUnits(null);
 
 		let defaults = null;
@@ -251,6 +273,7 @@ function setupForm({ doc, call, applyFilters }) {
 		}
 		if (latestCustomer !== customer) return; // the agent picked another customer meanwhile
 		offerUnits(defaults && defaults.serials);
+		setContact(defaults && defaults.contact); // prefill the caller's contact from the customer
 	}
 
 	let latestSerial = null; // answers for an older pick are ignored
@@ -272,6 +295,19 @@ function setupForm({ doc, call, applyFilters }) {
 		onChange: {
 			[CUSTOMER]: (value) => fillFromCustomer(value),
 			[SERIAL]: (value) => showItemName(value),
+			[SERIAL_AVAILABLE]: (value) => {
+				const available = value !== "No";
+				doc[SERIAL_AVAILABLE] = available ? "Yes" : "No";
+				doc[SERIAL_NOT_AVAILABLE] = available ? 0 : 1;
+				if (available) {
+					doc[SERVICE_BASIS] = "";
+					doc[MANUAL_INVOICE_NO] = "";
+					doc[MANUAL_INVOICE_DATE] = "";
+				} else {
+					doc[SERIAL] = "";
+					doc[ITEM_NAME] = "";
+				}
+			},
 			ticket_type: (value) => loadSubjects(value),
 			[FIELD]: (value) => {
 				doc[FIELD] = value;
