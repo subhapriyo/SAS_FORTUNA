@@ -340,21 +340,29 @@ class TestCustomerFirst(IntegrationTestCase):
 		self.assertEqual(new_ticket.customer_contact(self.customer), {})
 
 	def test_new_ticket_form_adds_the_doc_fields(self):
-		# Ticket_new.docx: the "Serial Number Not Available" checkbox, plus Contact Name / Mobile /
-		# Email and Remarks, are on the form and visible to customers too (no "Agents" restriction).
+		# Workflow doc: the "Serial Number Not Available" checkbox shows on the customer portal too
+		# (page 1). The Contact fields and Remarks are agent-view only (page 2) -- a portal customer
+		# is known from their login, so their contact is attached on save, not asked for on the form.
 		rows = _rows(sd.TICKET_FORM_FIELDS)
-		for f in (
-			"custom_serial_not_available",
-			"custom_contact_name",
-			"custom_contact_mobile",
-			"custom_contact_email",
-			"custom_remarks",
-		):
-			self.assertIn(f, rows, f)
-			self.assertIsNone(rows[f].get("visible_to"), f)
+		self.assertIn("custom_serial_not_available", rows)
+		self.assertIsNone(rows["custom_serial_not_available"].get("visible_to"))  # customers see it
+		for f in ("custom_contact_name", "custom_contact_mobile", "custom_contact_email", "custom_remarks"):
+			self.assertEqual(rows[f].get("visible_to"), "Agents", f)  # agent view only
 		# point 2: the checkbox sits right under the Serial No dropdown.
 		names = [f["fieldname"] for f in sd.TICKET_FORM_FIELDS]
 		self.assertEqual(names[names.index(SERIAL_FIELD) + 1], "custom_serial_not_available")
+
+	def test_customers_do_not_see_the_contact_fields(self):
+		# The contact group and Remarks are agent-view only (workflow doc): the customer portal
+		# New Ticket never shows them, but the "Serial Number Not Available" checkbox stays.
+		from helpdesk.ticket_fields import TicketFields
+
+		sd._helpdesk_ticket_form()
+		with patch("helpdesk.ticket_fields.is_agent", return_value=False):
+			shown = [f.fieldname for f in TicketFields("Default").get_layout()]
+		for f in ("custom_contact_name", "custom_contact_mobile", "custom_contact_email", "custom_remarks"):
+			self.assertNotIn(f, shown, f)
+		self.assertIn("custom_serial_not_available", shown)
 
 	def test_desk_fields_follow_the_portal_order(self):
 		# Ticket_new.docx point 1: the Desk Product & Warranty tab is laid out like the portal --

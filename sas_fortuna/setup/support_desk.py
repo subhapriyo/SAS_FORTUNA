@@ -142,25 +142,32 @@ TICKET_FORM_FIELDS = [
 		"placeholder": "Filled from the Serial No",
 	},
 	{
-		# C1 (Ticket_new.docx): the caller's contact, filled from the customer's primary Contact
-		# when an agent picks the Customer (support/new_ticket.new_ticket_defaults), still editable.
+		# Agent view only (workflow doc page 2): filled from the customer's primary Contact when an
+		# agent picks the Customer (support/new_ticket.new_ticket_defaults), still editable. A portal
+		# customer never sees these -- their contact is known from their login and attached on save
+		# (support/hd_ticket.apply_contact_details).
 		"fieldname": "custom_contact_name",
 		"required": 0,
+		"visible_to": "Agents",
 		"placeholder": "Contact Name",
 	},
 	{
 		"fieldname": "custom_contact_mobile",
 		"required": 0,
+		"visible_to": "Agents",
 		"placeholder": "Contact Mobile",
 	},
 	{
 		"fieldname": "custom_contact_email",
 		"required": 0,
+		"visible_to": "Agents",
 		"placeholder": "Contact Email",
 	},
 	{
+		# Agent's note on the ticket; the customer uses the Description box for their own remarks.
 		"fieldname": "custom_remarks",
 		"required": 0,
+		"visible_to": "Agents",
 		"placeholder": "Remarks",
 	},
 	{
