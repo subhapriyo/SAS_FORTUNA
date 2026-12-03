@@ -256,20 +256,30 @@ def _item_name_label():
 		frappe.db.set_value("Custom Field", name, "label", "Item Name")
 
 
-# The order these HD Ticket custom fields take on the Desk New HD Ticket form, matching the
-# Helpdesk portal New Ticket (Ticket_new.docx point 1): Serial No, then the "not available"
-# checkbox, then Item Name, then the fallback and contact fields.
+# The order the HD Ticket custom fields take on the Desk form's Product & Warranty tab, laid out
+# like the Helpdesk portal New Ticket (Ticket_new.docx point 1).
 DESK_TICKET_FIELD_ORDER = [
+	# The Product & Warranty tab laid out like the portal New Ticket: Customer leads, then the
+	# serial group (column 1), the contact group (column 2, after custom_contact_cb) and the
+	# coverage group (column 3, after custom_product_cb). custom_product_tab is the anchor the
+	# chain hangs from; it is not moved.
+	"custom_product_tab",
+	"custom_erpnext_customer",
+	"custom_product_model",
 	"custom_serial_no",
 	"custom_serial_not_available",
 	"custom_product_name",
 	"custom_service_basis",
 	"custom_manual_invoice_no",
 	"custom_manual_invoice_date",
+	"custom_contact_cb",
 	"custom_contact_name",
 	"custom_contact_mobile",
 	"custom_contact_email",
 	"custom_remarks",
+	"custom_product_cb",
+	"custom_support_type",
+	"custom_job_location",
 ]
 
 
@@ -445,6 +455,15 @@ SERIAL_NO_FIELDS = _chain(
 HD_TICKET_FIELDS = _chain(
 	[
 		{"fieldname": "custom_product_tab", "fieldtype": "Tab Break", "label": "Product & Warranty"},
+		# Ticket_new.docx point 1: the Customer leads this tab, like the Helpdesk portal New Ticket.
+		# Read-only on a saved ticket (it comes from the unit or the sender); public/js/hd_ticket.js
+		# makes it pickable while the ticket is new.
+		_ro(
+			fieldname="custom_erpnext_customer",
+			fieldtype="Link",
+			label="ERPNext Customer",
+			options="Customer",
+		),
 		{
 			"fieldname": "custom_product_model",
 			"fieldtype": "Link",
@@ -486,6 +505,8 @@ HD_TICKET_FIELDS = _chain(
 			"label": "Invoice Date",
 			"depends_on": "eval:doc.custom_serial_not_available",
 		},
+		# The caller's contact in its own column, like the portal's contact group (Ticket_new.docx).
+		{"fieldname": "custom_contact_cb", "fieldtype": "Column Break"},
 		# C1: the ticket creator's own contact details, kept on the ticket for the Service Call
 		# Report and the acknowledgement / closure e-mails. Name and e-mail come from whoever raised
 		# it (support/hd_ticket.apply_contact_details); mobile may also come from the unit's Customer.
@@ -505,12 +526,6 @@ HD_TICKET_FIELDS = _chain(
 			label="Support Type",
 			options="\nWarranty\nAMC\nPaid Service",
 			in_standard_filter=1,
-		),
-		_ro(
-			fieldname="custom_erpnext_customer",
-			fieldtype="Link",
-			label="ERPNext Customer",
-			options="Customer",
 		),
 		{
 			# From the customer's address (support/hd_ticket.py); with the Ticket Type it picks the team.

@@ -357,15 +357,20 @@ class TestCustomerFirst(IntegrationTestCase):
 		self.assertEqual(names[names.index(SERIAL_FIELD) + 1], "custom_serial_not_available")
 
 	def test_desk_fields_follow_the_portal_order(self):
-		# Ticket_new.docx point 1: on the Desk form, the checkbox and Item Name are re-chained to
-		# sit Serial No -> Serial Number Not Available -> Item Name, matching the portal.
+		# Ticket_new.docx point 1: the Desk Product & Warranty tab is laid out like the portal --
+		# Customer leads, the serial group is column 1, the contact group its own column (after
+		# custom_contact_cb) and the coverage group another (after custom_product_cb).
+		sd._create_custom_fields()  # make sure every field, incl. the new column break, exists
 		sd._order_ticket_fields()
 
 		def after(f):
 			return frappe.db.get_value("Custom Field", {"dt": "HD Ticket", "fieldname": f}, "insert_after")
 
+		self.assertEqual(after("custom_erpnext_customer"), "custom_product_tab")
 		self.assertEqual(after("custom_serial_not_available"), "custom_serial_no")
 		self.assertEqual(after("custom_product_name"), "custom_serial_not_available")
+		self.assertEqual(after("custom_contact_name"), "custom_contact_cb")
+		self.assertEqual(after("custom_support_type"), "custom_product_cb")
 
 	def test_defaults_are_for_agents_only(self):
 		with patch.object(new_ticket, "is_helpdesk_agent", return_value=False):
