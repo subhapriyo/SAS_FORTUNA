@@ -356,12 +356,11 @@ def apply_serial_available(doc):
 
 
 def apply_serial_fallback(doc):
-	"""Keep a real serial and the "Serial Number Not Available" box mutually exclusive.
+	"""Keep a real serial mutually exclusive with the internal no-serial fallback flag.
 
-	When a unit has no serial on record, the agent ticks the box and chooses a Service Basis
-	(Request / Paid) -- which the field's mandatory_depends_on enforces -- and may give an Invoice
-	No + Date so the sale can still be identified. If a serial is on the ticket, the box is cleared
-	(the serial's own details, filled by apply_serial_details, take over)."""
+	A caller selecting No provides a Service Basis (Request / Paid) and may give an Invoice
+	No + Date so the sale can still be identified. If a serial is on the ticket, the internal
+	fallback flag is cleared (the serial's own details take over)."""
 	if doc.get("custom_serial_no"):
 		doc.custom_serial_not_available = 0
 		return

@@ -46,7 +46,6 @@ def execute():
 	_create_stock_entry_types()
 	_create_custom_fields()
 	_order_ticket_fields()
-	_sync_serial_available_props()
 	_item_name_label()
 	_add_permissions()
 	_add_report_roles()
@@ -121,15 +120,12 @@ TICKET_FORM_FIELDS = [
 		"placeholder": "Software, Hardware or Post-Installation",
 	},
 	{
-		# "Serial Number Available?" leads the serial block: "Yes" (default) shows the Serial No
-		# dropdown and Item Name; "No" shows the Service Basis + Invoice fields instead. Their
-		# depends_on keys off this field.
+		# Positive choice shown to both agents and customers. Yes is the default.
 		"fieldname": "custom_serial_available",
 		"required": 0,
 	},
 	{
-		# Optional: a Helpdesk agent can add or correct it on the ticket later. Shown when the caller
-		# says the serial is available.
+		# Optional: a Helpdesk agent can add or correct it on the ticket later.
 		"fieldname": "custom_serial_no",
 		"required": 0,
 		"url_method": "sas_fortuna.support.portal.customer_serials",
@@ -144,10 +140,9 @@ TICKET_FORM_FIELDS = [
 		"visible_to": "Agents",
 		"placeholder": "Filled from the Serial No",
 	},
-	# Workflow doc page 1: when the caller answers "No" to Serial Number Available? they give the
-	# Service Basis and the sale's Invoice No + Date, so the unsold unit can still be found. The HD
-	# Ticket fields carry depends_on custom_serial_available == 'No', so they show only then.
-	# Visible to customers, since the customer raising the ticket fills them in.
+	# Workflow page: answering No to Serial Number Available? reveals Service Basis and the
+	# Invoice No + Date fallback fields. The HD Ticket fields key off custom_serial_available.
+	# For customers, these fields follow the availability select; agents see the same layout.
 	{"fieldname": "custom_service_basis", "required": 0, "placeholder": "Request or Paid"},
 	{"fieldname": "custom_manual_invoice_no", "required": 0, "placeholder": "Invoice No"},
 	{"fieldname": "custom_manual_invoice_date", "required": 0, "placeholder": "Invoice Date"},
@@ -194,7 +189,7 @@ TICKET_FORM_FIELDS = [
 # Rows this app once added and has since taken back out. resolution_details: entered only through
 # the Resolution pop-up (so every resolution reaches the Resolution History) and shown read-only
 # as a ticket comment; an editable sidebar box would bypass both.
-REMOVED_TICKET_FORM_FIELDS = ["resolution_details"]
+REMOVED_TICKET_FORM_FIELDS = ["resolution_details", "custom_serial_not_available"]
 
 
 def _helpdesk_ticket_form():
@@ -234,7 +229,7 @@ def _helpdesk_ticket_form():
 			changed = True
 
 	# Keep the managed rows in TICKET_FORM_FIELDS order, so a field that later moved (e.g. the
-	# "Serial Number Not Available" checkbox now sits right under Serial No) is shifted into place
+	# "Serial Number Available?" select now sits before Serial No) is shifted into place
 	# on a site that already had it. Each is placed just after the row it follows; this draws the
 	# managed rows together, and leaves any row the app doesn't manage out of the sequence.
 	for i in range(1, len(TICKET_FORM_FIELDS)):
@@ -317,38 +312,6 @@ def _order_ticket_fields():
 			frappe.db.set_value("Custom Field", name, "insert_after", previous)
 		previous = fieldname
 	frappe.clear_cache(doctype="HD Ticket")
-
-
-# The serial fields' visibility now keys off the "Serial Number Available?" dropdown, not the old
-# checkbox. create_custom_fields never updates a field that already exists, so these property
-# changes are re-applied here for sites that had the earlier rules.
-SERIAL_AVAILABLE_PROPS = {
-	"custom_serial_no": {"depends_on": "eval:doc.custom_serial_available != 'No'"},
-	"custom_product_name": {"depends_on": "eval:doc.custom_serial_available != 'No'"},
-	"custom_serial_not_available": {"hidden": 1, "read_only": 1},
-	"custom_service_basis": {
-		"depends_on": "eval:doc.custom_serial_available == 'No'",
-		"mandatory_depends_on": "eval:doc.custom_serial_available == 'No'",
-	},
-	"custom_manual_invoice_no": {"depends_on": "eval:doc.custom_serial_available == 'No'"},
-	"custom_manual_invoice_date": {"depends_on": "eval:doc.custom_serial_available == 'No'"},
-}
-
-
-def _sync_serial_available_props():
-	"""Point the serial fields' depends_on at the "Serial Number Available?" dropdown on a site that
-	already had them. Idempotent: only a value that differs is written."""
-	changed = False
-	for fieldname, props in SERIAL_AVAILABLE_PROPS.items():
-		name = frappe.db.get_value("Custom Field", {"dt": "HD Ticket", "fieldname": fieldname})
-		if not name:
-			continue
-		to_set = {k: v for k, v in props.items() if frappe.db.get_value("Custom Field", name, k) != v}
-		if to_set:
-			frappe.db.set_value("Custom Field", name, to_set)
-			changed = True
-	if changed:
-		frappe.clear_cache(doctype="HD Ticket")
 
 
 # Serial No search (Helpdesk's link dropdown, and Desk's): show the item under each serial.
@@ -520,10 +483,8 @@ HD_TICKET_FIELDS = _chain(
 			"options": "Item",
 			"link_filters": '[["Item","has_serial_no","=",1]]',
 		},
-		# The caller answers this first. "Yes" (the default) shows the Serial No dropdown and its
-		# Item Name; "No" hides them and shows the fallback (Service Basis + Invoice) instead, for a
-		# unit with no serial on record. It drives the internal custom_serial_not_available flag on
-		# save (support/hd_ticket.apply_serial_available), so the rest of the server logic is unchanged.
+		{"fieldname": "custom_serial_no", "fieldtype": "Link", "label": "Serial No", "options": "Serial No"},
+		# Positive availability choice: Yes shows the serial path; No shows the fallback path.
 		{
 			"fieldname": "custom_serial_available",
 			"fieldtype": "Select",
@@ -531,16 +492,7 @@ HD_TICKET_FIELDS = _chain(
 			"options": "Yes\nNo",
 			"default": "Yes",
 		},
-		{
-			"fieldname": "custom_serial_no",
-			"fieldtype": "Link",
-			"label": "Serial No",
-			"options": "Serial No",
-			"depends_on": "eval:doc.custom_serial_available != 'No'",
-		},
-		# The internal "no serial on record" flag, derived from the dropdown above and kept for the
-		# server logic that reads it (apply_serial_fallback, the sale lookup). Hidden: nobody sets it
-		# by hand any more.
+		# Internal compatibility flag derived from the positive choice and kept out of the form UI.
 		{
 			"fieldname": "custom_serial_not_available",
 			"fieldtype": "Check",
@@ -549,14 +501,12 @@ HD_TICKET_FIELDS = _chain(
 			"read_only": 1,
 		},
 		# The unit's Item Name, kept with the ticket; shown next to Serial No on the agent's New
-		# Ticket form, whose searchable Serial No dropdown shows only the serial. Hidden with the
-		# Serial No when the caller says the serial is not available.
+		# Ticket form, whose searchable Serial No dropdown shows only the serial.
 		_ro(
 			fieldname="custom_product_name",
 			fieldtype="Data",
 			label="Item Name",
 			fetch_from="custom_serial_no.item_name",
-			depends_on="eval:doc.custom_serial_available != 'No'",
 		),
 		{
 			"fieldname": "custom_service_basis",
