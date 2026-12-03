@@ -521,6 +521,38 @@ class TestCustomerFirst(IntegrationTestCase):
 			["sas_fortuna.support.new_ticket.get_template"],
 		)
 
+	def test_portal_users_can_read_ticket_form_data(self):
+		from sas_fortuna.setup import support_desk as sd
+
+		sd._add_permissions()
+		email = f"zz.ticket-template.{frappe.generate_hash(length=6)}@example.com"
+		frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": email,
+				"first_name": "ZZ Ticket Template",
+				"user_type": "Website User",
+				"send_welcome_email": 0,
+				"roles": [{"role": "HD Customer"}],
+			}
+		).insert(ignore_permissions=True)
+		self.addCleanup(lambda: frappe.delete_doc("User", email, force=True, ignore_permissions=True))
+
+		previous_user = frappe.session.user
+		try:
+			frappe.set_user(email)
+			template = new_ticket.get_template("Default")
+			priorities = frappe.get_list(
+				"HD Ticket Priority",
+				fields=["name", "level", "description"],
+				limit_page_length=1000,
+			)
+		finally:
+			frappe.set_user(previous_user)
+
+		self.assertIn("fields", template)
+		self.assertIsInstance(priorities, list)
+
 	# -----------------------------------------------------------------------
 	# 3. Product Name in the Serial No choices
 	# -----------------------------------------------------------------------
