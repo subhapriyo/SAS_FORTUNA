@@ -46,6 +46,7 @@ def execute():
 	_create_stock_entry_types()
 	_create_custom_fields()
 	_order_ticket_fields()
+	_sync_serial_visibility()
 	_item_name_label()
 	_add_permissions()
 	_add_report_roles()
@@ -314,6 +315,37 @@ def _order_ticket_fields():
 	frappe.clear_cache(doctype="HD Ticket")
 
 
+def _sync_serial_visibility():
+	"""Enforce strict Yes-only visibility on existing HD Ticket custom fields."""
+	changed = False
+	properties = {
+		"custom_serial_available": {"default": "Yes", "hidden": 0, "read_only": 0},
+		"custom_serial_no": {"depends_on": "eval:doc.custom_serial_available == 'Yes'"},
+		"custom_product_name": {"depends_on": "eval:doc.custom_serial_available == 'Yes'"},
+		"custom_serial_not_available": {"hidden": 1, "read_only": 1},
+		"custom_service_basis": {
+			"depends_on": "eval:doc.custom_serial_available == 'No'",
+			"mandatory_depends_on": "eval:doc.custom_serial_available == 'No'",
+		},
+		"custom_manual_invoice_no": {"depends_on": "eval:doc.custom_serial_available == 'No'"},
+		"custom_manual_invoice_date": {"depends_on": "eval:doc.custom_serial_available == 'No'"},
+	}
+	for fieldname, wanted in properties.items():
+		name = frappe.db.get_value("Custom Field", {"dt": "HD Ticket", "fieldname": fieldname})
+		if not name:
+			continue
+		updates = {
+			property_name: value
+			for property_name, value in wanted.items()
+			if frappe.db.get_value("Custom Field", name, property_name) != value
+		}
+		if updates:
+			frappe.db.set_value("Custom Field", name, updates)
+			changed = True
+	if changed:
+		frappe.clear_cache(doctype="HD Ticket")
+
+
 # Serial No search (Helpdesk's link dropdown, and Desk's): show the item under each serial.
 # Helpdesk lists a record's search fields as the grey line under it, so the Item Name leads.
 SERIAL_SEARCH_FIELDS = ["item_name", "item_code"]
@@ -483,7 +515,13 @@ HD_TICKET_FIELDS = _chain(
 			"options": "Item",
 			"link_filters": '[["Item","has_serial_no","=",1]]',
 		},
-		{"fieldname": "custom_serial_no", "fieldtype": "Link", "label": "Serial No", "options": "Serial No"},
+		{
+			"fieldname": "custom_serial_no",
+			"fieldtype": "Link",
+			"label": "Serial No",
+			"options": "Serial No",
+			"depends_on": "eval:doc.custom_serial_available == 'Yes'",
+		},
 		# Positive availability choice: Yes shows the serial path; No shows the fallback path.
 		{
 			"fieldname": "custom_serial_available",
@@ -507,6 +545,7 @@ HD_TICKET_FIELDS = _chain(
 			fieldtype="Data",
 			label="Item Name",
 			fetch_from="custom_serial_no.item_name",
+			depends_on="eval:doc.custom_serial_available == 'Yes'",
 		),
 		{
 			"fieldname": "custom_service_basis",

@@ -296,7 +296,7 @@ function setupForm({ doc, call, applyFilters }) {
 			[CUSTOMER]: (value) => fillFromCustomer(value),
 			[SERIAL]: (value) => showItemName(value),
 			[SERIAL_AVAILABLE]: (value) => {
-				const available = value !== "No";
+				const available = value === "Yes";
 				doc[SERIAL_AVAILABLE] = available ? "Yes" : "No";
 				doc[SERIAL_NOT_AVAILABLE] = available ? 0 : 1;
 				if (available) {

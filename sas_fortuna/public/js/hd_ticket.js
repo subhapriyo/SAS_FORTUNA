@@ -101,7 +101,7 @@
 			frm.set_value(SERIAL_AVAILABLE, "Yes");
 		}
 
-		const available = frm.doc[SERIAL_AVAILABLE] !== "No";
+		const available = frm.doc[SERIAL_AVAILABLE] === "Yes";
 		SERIAL_FIELDS.forEach((field) => frm.set_df_property(field, "hidden", available ? 0 : 1));
 		FALLBACK_FIELDS.forEach((field) =>
 			frm.set_df_property(field, "hidden", available ? 1 : 0),
