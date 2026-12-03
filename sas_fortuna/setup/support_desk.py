@@ -141,6 +141,14 @@ TICKET_FORM_FIELDS = [
 		"visible_to": "Agents",
 		"placeholder": "Filled from the Serial No",
 	},
+	# Workflow doc page 1: when "Serial Number Not Available" is ticked the caller gives the Service
+	# Basis and the sale's Invoice No + Date, so the unsold unit can still be found. The HD Ticket
+	# fields carry depends_on custom_serial_not_available, so they show only once the box is ticked.
+	# For a customer (who never sees the agents-only Item Name above) they follow the checkbox
+	# directly; left visible to customers, since the customer raising the ticket fills them in.
+	{"fieldname": "custom_service_basis", "required": 0, "placeholder": "Request or Paid"},
+	{"fieldname": "custom_manual_invoice_no", "required": 0, "placeholder": "Invoice No"},
+	{"fieldname": "custom_manual_invoice_date", "required": 0, "placeholder": "Invoice Date"},
 	{
 		# Agent view only (workflow doc page 2): filled from the customer's primary Contact when an
 		# agent picks the Customer (support/new_ticket.new_ticket_defaults), still editable. A portal

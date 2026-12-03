@@ -352,6 +352,22 @@ class TestCustomerFirst(IntegrationTestCase):
 		names = [f["fieldname"] for f in sd.TICKET_FORM_FIELDS]
 		self.assertEqual(names[names.index(SERIAL_FIELD) + 1], "custom_serial_not_available")
 
+	def test_serial_fallback_fields_on_the_customer_portal(self):
+		# Workflow doc page 1: on the customer portal, "Serial Number Not Available" is followed by
+		# Service Basis + Invoice No + Invoice Date so the sale can be found when the unit has no
+		# serial on record. They are customer-visible; the HD Ticket fields carry depends_on the box.
+		rows = _rows(sd.TICKET_FORM_FIELDS)
+		for f in ("custom_service_basis", "custom_manual_invoice_no", "custom_manual_invoice_date"):
+			self.assertIn(f, rows, f)
+			self.assertIsNone(rows[f].get("visible_to"), f)  # customers see them
+		names = [f["fieldname"] for f in sd.TICKET_FORM_FIELDS]
+		j = names.index("custom_service_basis")
+		self.assertEqual(
+			names[j : j + 3],
+			["custom_service_basis", "custom_manual_invoice_no", "custom_manual_invoice_date"],
+		)
+		self.assertGreater(j, names.index("custom_serial_not_available"))  # after the checkbox
+
 	def test_customers_do_not_see_the_contact_fields(self):
 		# The contact group and Remarks are agent-view only (workflow doc): the customer portal
 		# New Ticket never shows them, but the "Serial Number Not Available" checkbox stays.
