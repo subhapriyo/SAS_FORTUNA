@@ -42,13 +42,20 @@ def execute():
 
 
 def _team_routing():
-	"""Rows that named a location go; then the column itself."""
+	"""One row per ticket type stays (a row without a location first); then the column goes.
+	The New Ticket form lists the ticket types from these rows, so none may be lost."""
 	table = "Fortuna Team Route"
 	if not frappe.db.table_exists(table) or not frappe.db.has_column(table, "job_location"):
 		return
-	frappe.db.sql(
-		"delete from `tabFortuna Team Route` where ifnull(job_location, '') != ''"
-	)
+	seen = set()
+	for name, ticket_type in frappe.db.sql(
+		"select name, ticket_type from `tabFortuna Team Route`"
+		" order by ifnull(job_location, '') != '', idx"
+	):
+		if ticket_type in seen:
+			frappe.db.delete(table, name)
+		else:
+			seen.add(ticket_type)
 	frappe.db.sql_ddl("alter table `tabFortuna Team Route` drop column `job_location`")
 	frappe.clear_document_cache("Fortuna Support Settings", "Fortuna Support Settings")
 

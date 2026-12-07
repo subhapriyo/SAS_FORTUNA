@@ -6,3 +6,4 @@ sas_fortuna.patches.v16_0.refresh_fortuna_print_formats
 sas_fortuna.patches.v16_0.fortuna_staff_and_job_locations
 sas_fortuna.patches.v16_0.backfill_serial_sale_details
 sas_fortuna.patches.v16_0.remove_job_location
+sas_fortuna.patches.v16_0.restore_ticket_type_routes
