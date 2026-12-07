@@ -33,10 +33,6 @@ doc_events = {
 		"validate": S + "hd_ticket.validate",
 		"on_update": S + "hd_ticket.on_update",
 	},
-	# Fortuna: a new engineer without a Job Location is Kolkata's (job_location.DEFAULT_LOCATION)
-	"HD Agent": {
-		"before_insert": "sas_fortuna.sas_fortuna.doctype.job_location.job_location.fill_default_location"
-	},
 	"Sales Invoice": {
 		"on_submit": [S + "sales.sales_invoice_on_submit", S + "repair.sales_invoice_on_submit"]
 	},
@@ -82,19 +78,14 @@ override_whitelisted_methods = {
 	"frappe.desk.search.search_link": S + "new_ticket.search_link",
 }
 
-# Assignment Rule: a team's rule picks an engineer at the ticket's Job Location (the customer's
-# Ship To branch) when the team has one there (overrides/assignment_rule.py).
 # HD Ticket: Customer is the 2nd column of the agents' ticket list (overrides/hd_ticket.py).
 override_doctype_class = {
-	"Assignment Rule": "sas_fortuna.overrides.assignment_rule.FortunaAssignmentRule",
 	"HD Ticket": "sas_fortuna.overrides.hd_ticket.FortunaHDTicket",
 }
 
-# Ticket page Assignee list: only the ticket's Team at its Job Location (support/agent_filter.py).
-# Helpdesk's dropdown lists every active agent; this narrows that HD Agent list on ticket pages.
-permission_query_conditions = {
-	"HD Agent": S + "agent_filter.permission_query",
-}
+# The ticket page's Assignee list is Helpdesk's own (every active agent): the coordinator
+# (amc@fortunaindia.com) gets every new ticket and assigns the engineer by hand.
+permission_query_conditions = {}
 
 # Customer portal: /repairs is the Repair Order portal list (support/portal_repairs.py),
 # /repairs/<name> the detail page (www/repair.py). /tickets the same for Helpdesk tickets

@@ -13,7 +13,7 @@ What it leaves alone
 
 Good to know
 	- Not to be confused with support/hd_ticket.py: that file holds the ticket's doc events
-	  (routing, Job Location, resolution notes); this one is the ticket's class.
+	  (coordinator assignment, resolution notes); this one is the ticket's class.
 	- Helpdesk's own tests/api/test_doc_list.py compares the list API with Helpdesk's original
 	  column order, so on a site with sas_fortuna those three checks report the new order.
 	- tests/test_ticket_list.py covers this file, end to end through the list API.

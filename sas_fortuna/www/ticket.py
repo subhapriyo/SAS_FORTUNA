@@ -71,6 +71,12 @@ def get_context(context):
 	# Conversation (falls back to the description when there are no e-mails yet)
 	context.messages = _conversation(doc)
 	context.description = sanitize_html(doc.description or "")
+
+	# Star rating at the end, once the ticket is Resolved or Closed (support/ticket_rating.py)
+	from sas_fortuna.support.ticket_rating import is_finished
+	from sas_fortuna.support.ticket_rating import state as rating_state
+
+	context.rating = rating_state(doc) if is_finished(doc) else None
 	return context
 
 

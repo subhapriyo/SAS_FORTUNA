@@ -117,6 +117,95 @@
 		}
 	}
 
+	// --- New ticket laid out like Helpdesk's New Ticket page (/helpdesk/tickets/new) ----------
+	// The field order is set on the server (setup/support_desk.py DESK_TICKET_LAYOUT). While the
+	// ticket is new, only those rows and Description show; a saved ticket shows everything.
+	const NEW_TICKET_HIDDEN_SECTIONS = [
+		"custom_nt_coverage",
+		"custom_links_section",
+		"subject_section",
+		"sb_details",
+	];
+	const FIRST_TAB = "custom_product_tab";
+	const ISSUE_SUBJECT = "custom_issue_subject";
+	const OTHERS = "Others";
+
+	function newTicketLayout(frm) {
+		const isNew = frm.is_new() ? 1 : 0;
+		NEW_TICKET_HIDDEN_SECTIONS.forEach((f) => frm.set_df_property(f, "hidden", isNew));
+		const tabs = ((frm.meta && frm.meta.fields) || []).filter(
+			(df) => df.fieldtype === "Tab Break" && df.fieldname !== FIRST_TAB,
+		);
+		tabs.forEach((df) => frm.set_df_property(df.fieldname, "hidden", isNew));
+		// Helpdesk calls it "Customer"; on a saved ticket the Reference tab's HD Customer shows
+		// too, so there it keeps its own label.
+		frm.set_df_property(
+			"custom_erpnext_customer",
+			"label",
+			isNew ? __("Customer") : __("ERPNext Customer"),
+		);
+		// What Helpdesk's form asks for before Create.
+		["ticket_type", ISSUE_SUBJECT, "description"].forEach((f) =>
+			frm.set_df_property(f, "reqd", isNew),
+		);
+		// Status sits in a hidden section while new, but Desk still checks it is filled. Helpdesk's
+		// default goes in; the server sets the same default again on insert.
+		if (isNew && !frm.doc.status) {
+			frappe.call({
+				method: "frappe.client.get_single_value",
+				args: { doctype: "HD Settings", field: "default_ticket_status" },
+				callback(r) {
+					const status = r && r.message;
+					if (typeof status === "string" && status && !frm.doc.status) {
+						frm.set_value("status", status);
+					}
+				},
+				error() {},
+			});
+		}
+	}
+
+	// Issue Subject choices follow the Ticket Type (the Ticket Subject list, "Others" last), as on
+	// the Helpdesk page (sas_fortuna.support.portal.ticket_subjects). A saved value that is no
+	// longer listed is kept as a choice so the ticket still shows it.
+	let latestType = null; // answers for an older Ticket Type are ignored
+	function loadIssueSubjects(frm) {
+		const ticketType = frm.doc.ticket_type || null;
+		latestType = ticketType;
+		const apply = (choices) => {
+			const current = frm.doc[ISSUE_SUBJECT];
+			if (current && !choices.includes(current)) choices = [current, ...choices];
+			frm.set_df_property(ISSUE_SUBJECT, "options", ["", ...choices].join("\n"));
+		};
+		if (!ticketType) return apply([]);
+		frappe.call({
+			method: "sas_fortuna.support.portal.ticket_subjects",
+			args: { ticket_type: ticketType },
+			callback(r) {
+				if (latestType !== ticketType) return;
+				const list = Array.isArray(r && r.message) ? r.message : [];
+				const choices = list
+					.map((s) => (typeof s === "string" ? s : s && (s.value || s.name)))
+					.filter(Boolean);
+				apply(choices.length ? choices : [OTHERS]);
+			},
+			error() {},
+		});
+	}
+
+	// Helpdesk's Subject box is filled from the Issue Subject; on "Others" it shows as "Describe
+	// your issue" and is typed in. On a saved ticket Subject always shows, as "Subject".
+	function showSubject(frm) {
+		const others = frm.doc[ISSUE_SUBJECT] === OTHERS;
+		const show = !frm.is_new() || others;
+		frm.set_df_property("subject", "hidden", show ? 0 : 1);
+		frm.set_df_property(
+			"subject",
+			"label",
+			frm.is_new() && others ? __("Describe your issue") : __("Subject"),
+		);
+	}
+
 	frappe.ui.form.on("HD Ticket", {
 		// N4 / review #3: offer only the chosen customer's units -- sold through an invoice,
 		// delivery or replacement (Serial No.customer) or brought forward as an opening / legacy
@@ -144,18 +233,30 @@
 			syncSerialAvailability(frm);
 		},
 
+		ticket_type(frm) {
+			// A new ticket starts its subject again for the new type, as on the Helpdesk page.
+			if (frm.is_new()) frm.set_value(ISSUE_SUBJECT, "");
+			loadIssueSubjects(frm);
+		},
+
+		custom_issue_subject(frm) {
+			if (frm.is_new()) {
+				const value = frm.doc[ISSUE_SUBJECT];
+				frm.set_value("subject", value && value !== OTHERS ? value : "");
+			}
+			showSubject(frm);
+		},
+
 		refresh(frm) {
+			newTicketLayout(frm);
+			loadIssueSubjects(frm);
+			showSubject(frm);
 			syncSerialAvailability(frm);
 			frm._fortuna_saved_status = frm.doc.status; // for the Resolution pop-up's Cancel
 			// N4 (Ticket_new.docx): the ERPNext Customer field is read-only on a saved ticket
 			// (it comes from the unit or the sender), but pickable while the ticket is new so an
 			// agent can start customer-first, like the Helpdesk portal New Ticket form.
 			frm.set_df_property("custom_erpnext_customer", "read_only", frm.is_new() ? 0 : 1);
-			// Ticket_new.docx: Job Location is nobody's choice when raising a ticket -- the server
-			// sets it on save from the customer's Ship To address (support/hd_ticket.apply_job_location),
-			// exactly as the Helpdesk portal New Ticket form does (it drops the field entirely). So the
-			// field is hidden on a new ticket and shown on a saved one, where an agent may correct it.
-			frm.set_df_property("custom_job_location", "hidden", frm.is_new() ? 1 : 0);
 			// D1: open a new Repair Order pre-linked to this ticket.
 			if (frm.is_new() || frm.doc.custom_repair_order) return;
 			frm.add_custom_button(

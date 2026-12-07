@@ -317,4 +317,4 @@ class TestResolutionBoxSetup(IntegrationTestCase):
 		sd._helpdesk_ticket_form()
 		fields = [r.fieldname for r in frappe.get_doc("HD Ticket Template", "Default").fields]
 		self.assertNotIn(NOTES, fields)
-		self.assertIn("custom_job_location", fields)  # the rest stays
+		self.assertIn("ticket_type", fields)  # the rest stays

@@ -76,6 +76,8 @@ def ensure():
 	return (
 		_seed_masters_once()
 		+ enable_ticket_feedback()
+		+ native_feedback_email_off()
+		+ ensure_resolved_notification()
 		+ backfill_hd_customers()
 		+ backfill_ticket_customer_links()
 	)
@@ -117,6 +119,62 @@ def enable_ticket_feedback():
 		settings.save(ignore_permissions=True)
 	frappe.db.set_default(FEEDBACK_FLAG, "1")
 	return [f"Ticket feedback: {', '.join(changed)}"] if changed else []
+
+
+# Ticket finished -> the customer is told and asked to rate it (7 Dec 2026). Configuration first:
+#   Resolved  the Notification below (Desk > Notification "Ticket Resolved - Rate Us", editable)
+#   Closed    the closure e-mail (support/ticket_emails.py: closing remarks, CC coordinator + HOD),
+#             which carries the same rating link while the ticket is not rated yet
+# The link is Helpdesk's own rating form (/ticket-feedback/new?key=..., Web Form "email_feedback":
+# stars + comment, no login needed); it stores the rating on the ticket. Customers can also rate
+# at the end of their ticket page (support/ticket_rating.py).
+# Helpdesk's own feedback e-mail would be a second mail on Closed (and it skips portal tickets),
+# so it is switched off once; an admin may switch it on again.
+RESOLVED_NOTIFICATION = "Ticket Resolved - Rate Us"
+FEEDBACK_OFF_FLAG = "sas_fortuna_native_feedback_email_off_v1"
+RESOLVED_MESSAGE = """<p>Dear Customer,</p>
+<p>Your support ticket <b>{{ doc.name }}</b>{% if doc.subject %} ({{ doc.subject }}){% endif %} has been <b>resolved</b>.</p>
+{% if doc.resolution_details %}<p><b>Resolution:</b></p>{{ doc.resolution_details }}{% endif %}
+<p><b>How did we do?</b> Please rate us from 1 to 5 stars and tell us more:<br>
+<a href="{{ frappe.utils.get_url() }}/ticket-feedback/new?key={{ doc.key }}">Rate this ticket</a></p>
+<p>If the issue is not fixed, reply to this e-mail and we will reopen the ticket.</p>
+<p>Thank you,<br>Fortuna Support</p>"""
+
+
+def ensure_resolved_notification():
+	"""Create the Resolved e-mail Notification when missing; an existing one (edited or switched
+	off by an admin) is left alone."""
+	if not helpdesk_installed() or frappe.db.exists("Notification", RESOLVED_NOTIFICATION):
+		return []
+	frappe.get_doc(
+		{
+			"doctype": "Notification",
+			"name": RESOLVED_NOTIFICATION,
+			"subject": "Your ticket {{ doc.name }} is resolved - please rate us",
+			"document_type": "HD Ticket",
+			"event": "Value Change",
+			"value_changed": "status",
+			"channel": "Email",
+			"enabled": 1,
+			# A rating given already (on the ticket page) needs no request.
+			"condition": 'doc.status == "Resolved" and doc.raised_by and not doc.feedback_rating',
+			"recipients": [{"receiver_by_document_field": "raised_by"}],
+			"message_type": "HTML",
+			"message": RESOLVED_MESSAGE,
+		}
+	).insert(ignore_permissions=True)
+	return [f"Notification {RESOLVED_NOTIFICATION}"]
+
+
+def native_feedback_email_off():
+	"""Once per site: Helpdesk's own feedback e-mail off (see above). Not switched off again."""
+	if not helpdesk_installed() or frappe.db.get_default(FEEDBACK_OFF_FLAG):
+		return []
+	frappe.db.set_default(FEEDBACK_OFF_FLAG, "1")
+	if not frappe.db.get_single_value("HD Settings", "enable_email_ticket_feedback"):
+		return []
+	frappe.db.set_single_value("HD Settings", "enable_email_ticket_feedback", 0)
+	return ["Helpdesk feedback e-mail off (the Resolved / Closed e-mails ask for the rating)"]
 
 
 def _seed_masters_once():
@@ -179,12 +237,12 @@ def _routes():
 	return frappe.get_all(
 		"Fortuna Team Route",
 		filters={"parent": SETTINGS, "parenttype": SETTINGS, "parentfield": "team_routing"},
-		fields=["ticket_type", "team", "job_location"],
+		fields=["ticket_type", "team"],
 		order_by="idx asc",
 	)
 
 
-def _insert_route(ticket_type, team, idx, job_location=None):
+def _insert_route(ticket_type, team, idx):
 	"""One Team Routing row, written directly (see module notes: Settings may not save yet)."""
 	frappe.get_doc(
 		{
@@ -194,7 +252,6 @@ def _insert_route(ticket_type, team, idx, job_location=None):
 			"parentfield": "team_routing",
 			"idx": idx,
 			"ticket_type": ticket_type,
-			"job_location": job_location,
 			"team": team,
 		}
 	).db_insert()
@@ -411,7 +468,7 @@ def _check_ticket_form(add):
 	}
 	for field in TICKET_FORM_FIELDS:
 		name = field["fieldname"]
-		# Rows without a url_method (agent-only Job Location) just need to be on the template.
+		# Rows without a url_method (agent-only fields) just need to be on the template.
 		if name in have and (have[name] or None) == (field.get("url_method") or None):
 			add(OK, f"New ticket form field {name}")
 		else:

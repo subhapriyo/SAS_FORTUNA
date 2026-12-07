@@ -505,7 +505,7 @@ SERVICE_CALL_REPORT = _page(
   <tr><td class="ff-k">{{ _("Type") }}</td><td>{{ doc.ticket_type or "-" }}</td>
       <td class="ff-k">{{ _("Closed") }}</td><td>{{ frappe.format_date(doc.custom_call_closing_date) if doc.custom_call_closing_date else "-" }}</td></tr>
   <tr><td class="ff-k">{{ _("Status") }}</td><td>{{ _(doc.status) }}</td>
-      <td class="ff-k">{{ _("Location") }}</td><td>{{ doc.custom_job_location or "-" }}</td></tr>
+      <td class="ff-k">{{ _("Team") }}</td><td>{{ doc.agent_group or "-" }}</td></tr>
 </table>
 <div class="ff-cols" style="margin-top:8px">
   <div class="ff-box"><h4>{{ _("Customer") }}</h4>

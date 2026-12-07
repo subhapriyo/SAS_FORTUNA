@@ -106,6 +106,19 @@ def _closure_body(doc):
 		f"<p>{_('Dear Customer,')}</p>"
 		f"<p>{_('Your support ticket {0} has been closed.').format('<b>' + doc.name + '</b>')}</p>"
 		f"{note}"
+		f"{_rating_request(doc)}"
 		f"<p>{_('If the issue persists, reply to this e-mail to reopen the ticket.')}</p>"
 		f"<p>{_('Thank you,')}<br>{_('Fortuna Support')}</p>"
+	)
+
+
+def _rating_request(doc):
+	"""Ask for the 1-5 star rating (and a comment) unless the customer has given it already.
+	The link is Helpdesk's own rating form: no login needed (setup/ticketing.py)."""
+	if doc.get("feedback_rating") or not doc.get("key"):
+		return ""
+	url = f"{frappe.utils.get_url()}/ticket-feedback/new?key={doc.key}"
+	return (
+		f"<p><b>{_('How did we do?')}</b> {_('Please rate us from 1 to 5 stars and tell us more:')}"
+		f'<br><a href="{url}">{_("Rate this ticket")}</a></p>'
 	)

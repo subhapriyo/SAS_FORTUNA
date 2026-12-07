@@ -3,7 +3,8 @@
 // HD Form Script "Fortuna New Ticket Form". Edit the file, not the record.
 //
 // Layout (field order comes from the Default ticket template, setup/support_desk.py):
-//   agents     Customer, Ticket Type, Serial No, Item Name, Issue Subject, description
+//   agents     Customer, Ticket Type, Serial No, Item Name, Contact, Remarks, Issue Subject,
+//              then on a row of their own External Support + Service Provider, description
 //   customers  Ticket Type, Serial No, Issue Subject, description
 //
 // 1. Subject dropdown (HD Ticket.custom_issue_subject): its choices follow the Ticket Type,
@@ -17,9 +18,8 @@
 //    serial). Server side: sas_fortuna/support/new_ticket.py. Customers see neither field:
 //    their Serial No choices already name the item.
 //
-// Job Location is not on this form: on save the server takes it from the customer's Ship To
-// address and assigns an engineer at that branch (support/hd_ticket.py,
-// overrides/assignment_rule.py).
+// Nobody picks a Team or an engineer here: every new ticket is assigned to the coordinator
+// (amc@fortunaindia.com), who assigns the engineer by hand (support/external_support.py).
 // Helpdesk has no setting for 2 and 3, so they work on the page itself. If a Helpdesk update
 // changes that page, they simply stop and the form works as Helpdesk ships it; the server
 // still checks the subject (sas_fortuna/support/hd_ticket.py).
@@ -114,6 +114,23 @@ function setupForm({ doc, call, applyFilters }) {
 		if (grid && grid.classList.contains("grid")) wrap.style.gridColumn = "1 / -1";
 	}
 
+	// Agents: External Support (and Service Provider, shown when it is ticked) start a row of
+	// their own after Issue Subject. Helpdesk's field grid just fills 3 columns in template order,
+	// so the External Support cell is pinned to column 1; nothing is moved. A narrow page has no
+	// grid (one column), and then this does nothing.
+	const EXTERNAL_SUPPORT_LABEL = "External Support";
+	function externalSupportOnNewRow() {
+		for (const box of document.querySelectorAll('input[type="checkbox"]')) {
+			let cell = box;
+			while (cell.parentElement && getComputedStyle(cell.parentElement).display !== "grid")
+				cell = cell.parentElement;
+			if (!cell.parentElement) continue; // not inside a grid
+			if (!cell.textContent.trim().startsWith(EXTERNAL_SUPPORT_LABEL)) continue;
+			if (cell.style.gridColumnStart !== "1") cell.style.gridColumnStart = "1";
+			return;
+		}
+	}
+
 	// 16.2: Subject, Description, the fields and Attachments are one flex column, fields third.
 	// Show the fields first (Customer leads for agents), then the "Describe your issue" box (only
 	// shown for Others), then the description. CSS order only: nothing is moved.
@@ -177,6 +194,7 @@ function setupForm({ doc, call, applyFilters }) {
 		if (location.pathname !== page) return clearInterval(timer);
 		try {
 			subjectOnItsOwnRow();
+			externalSupportOnNewRow();
 			showSubjectBox();
 			highlightDescription();
 			fieldsFirst();

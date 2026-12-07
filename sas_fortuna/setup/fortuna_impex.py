@@ -20,26 +20,23 @@ has "sas_fortuna_fortuna_impex": 1 (0 switches it off). Other companies' sites
   ensure_alert_cc         CC on the AMC renewal notification                     once
   sync_support_team       staff sheet -> agents, teams, roles (Users: opt-in)   once per person
   grant_agent_manager     Helpdesk Agent Manager role for SUPPORT MANAGER rows   once per site
-  seed_job_locations_once Kolkata, Mumbai, Bhubaneswar ... and what they serve;  once per site
-                          each linked to the Company carrying its invoice key
-  sync_job_location_teams staff location -> agent's Job Location, location team  once per person
-  fill_blank_job_locations  engineers / tickets with no Job Location -> Kolkata    once per site
-                          (a ticket: its customer's address first)
   enable_assign_within_team  Helpdesk's "assign within team" setting on           once per site
+  ensure_coordinator_team Coordinator team (amc@): sees every ticket to assign it once per site
   ensure_kb_articles      FAQ articles customers see while raising a ticket      add missing
   ensure_ticket_subject_form  Subject dropdown + form script on New Ticket       add missing; script follows its file
   ensure_ticket_subjects  starter subjects per ticket type (Ticket Subject list) types without any
   sync_subject_options    Subject dropdown's choices = the Ticket Subject list   every migrate
   ensure_ticket_actions_script  Repair Order + Coverage buttons on the ticket page  script follows its file
+  ensure_ticket_rating_script   star rating on the customer's finished ticket page  script follows its file
   ensure_acknowledgement_email  "we've received your ticket" e-mail text + on      text if blank; on once
 
 Open points still with Fortuna are marked "TO CONFIRM" next to the value.
 Data: setup/data/fortuna_amc_terms.html,
 fortuna_repair_terms.html, fortuna_kb_articles.json (FAQ articles), fortuna_ticket_subjects.json
 (starter subjects), fortuna_new_ticket_form.js (New Ticket form script), fortuna_ticket_actions.js
-(ticket page buttons), fortuna_ticket_acknowledgement.html (new-ticket e-mail), fortuna_job_locations.json (branches).
+(ticket page buttons), fortuna_ticket_acknowledgement.html (new-ticket e-mail).
 Tests: sas_fortuna/tests/test_fortuna_impex_setup.py, test_ticket_subject.py,
-test_ticket_acknowledgement.py, test_install_agents.py, test_job_location.py
+test_ticket_acknowledgement.py, test_install_agents.py, test_ticket_routing.py
 """
 
 import json
@@ -60,10 +57,7 @@ SETTINGS_FLAG = "sas_fortuna_fortuna_impex_settings_v1"
 ALERT_CC_FLAG = "sas_fortuna_fortuna_impex_alert_cc_v1"
 STAFF_SYNCED_KEY = "sas_fortuna_fortuna_impex_staff_synced"
 AGENT_MANAGER_FLAG = "sas_fortuna_fortuna_impex_agent_manager_v1"
-STAFF_LOCATION_KEY = "sas_fortuna_fortuna_impex_staff_location_synced"
 ASSIGN_WITHIN_TEAM_FLAG = "sas_fortuna_fortuna_impex_assign_within_team_v1"
-JOB_LOCATIONS_FLAG = "sas_fortuna_fortuna_impex_job_locations_v1"
-JOB_LOCATION_BACKFILL_FLAG = "sas_fortuna_fortuna_impex_job_location_backfill_v1"
 # site_config switch: 1 lets sync_support_team create missing staff Users (off by default).
 CREATE_USERS_KEY = "sas_fortuna_create_staff_users"
 # Set once per Fortuna site by patches/v16_0/fortuna_staff_and_job_locations: user creation on.
@@ -539,7 +533,7 @@ def merge_staff(rows):
 				name=row.get("name"),
 				email=email,
 				job_role=row.get("job_role"),
-				location=row.get("location"),  # sheet's "Job Location" text, e.g. Fortuna Kolkata
+				location=row.get("location"),  # the sheet's location text, e.g. Fortuna Kolkata (not used)
 				agent=0,
 				teams=[],
 				roles=[],
@@ -669,197 +663,56 @@ def grant_agent_manager():
 	return done
 
 
-# ===========================================================================
-# 9b. Job Locations and location teams (Ticket Type + Job Location -> team -> assignee)
-# ===========================================================================
-JOB_LOCATIONS_FILE = "fortuna_job_locations.json"
-
-
-def load_job_locations():
-	with open(os.path.join(DATA, JOB_LOCATIONS_FILE)) as f:
-		return json.load(f)["locations"]
-
-
-def ensure_job_locations(rows=None):
-	"""Add each shipped Job Location that is missing; one that exists (edited or not) is left alone.
-	A location whose Invoice Prefix Key belongs to a Company on this site is linked to it."""
-	if not frappe.db.exists("DocType", "Job Location"):
-		return []
-	from sas_fortuna.sas_fortuna.doctype.job_location.job_location import PREFIX_FIELD, prefix_keys
-
-	has_key = frappe.get_meta("Company").has_field(PREFIX_FIELD)
-	done = []
-	for row in load_job_locations() if rows is None else rows:
-		if frappe.db.exists("Job Location", row["location_name"]):
-			continue
-		keys = prefix_keys(row.get("invoice_prefix_key"))
-		key = ", ".join(keys) or None
-		# Only a Company that really carries one of these keys on this site ("on if exists").
-		company = frappe.db.get_value("Company", {PREFIX_FIELD: ["in", keys]}) if has_key and keys else None
-		doc = frappe.get_doc({"doctype": "Job Location", **row, "company": company})
-		doc.insert(ignore_permissions=True)
-		if doc.company != company:
-			# Frappe filled the blank link with the user's default company (and validate took its
-			# key): a branch is not that company, so put back what the data says.
-			doc.db_set({"company": company, "invoice_prefix_key": key})
-		done.append(f"Job Location {row['location_name']}")
-	return done
-
-
-def link_job_locations_by_key(names):
-	"""Each named Job Location -> the Company carrying one of its Invoice Prefix Keys, or no
-	Company when none does (Bhubaneswar's BBSR is not Fortuna Impex's FI). Keys are kept."""
-	from sas_fortuna.sas_fortuna.doctype.job_location.job_location import PREFIX_FIELD, prefix_keys
-
-	if not frappe.get_meta("Company").has_field(PREFIX_FIELD):
-		return []
-	done = []
-	for name in names:
-		row = frappe.db.get_value("Job Location", name, ["company", "invoice_prefix_key"], as_dict=True)
-		if not row:
-			continue
-		keys = prefix_keys(row.invoice_prefix_key)
-		company = frappe.db.get_value("Company", {PREFIX_FIELD: ["in", keys]}) if keys else None
-		if (row.company or None) != company:
-			frappe.db.set_value("Job Location", name, "company", company)
-			done.append(f"Job Location {name}: {company or 'no company'}")
-	return done
-
-
-def seed_job_locations_once():
-	"""Once per site: add the shipped Job Locations that are missing, then link each shipped one to
-	its Company by invoice key. Later migrates leave them alone (edit or delete them in Desk)."""
-	# The flag is read from the table, not the defaults cache, so a second call sees the first.
-	if not frappe.db.exists("DocType", "Job Location") or _flag_set(JOB_LOCATIONS_FLAG):
-		return []
-	rows = load_job_locations()
-	done = ensure_job_locations(rows)
-	done += link_job_locations_by_key([row["location_name"] for row in rows])
-	frappe.db.set_default(JOB_LOCATIONS_FLAG, "1")
-	return done
-
-
 def _flag_set(key):
 	"""A once-per-site flag, read from the table rather than the defaults cache."""
 	return frappe.db.get_value("DefaultValue", {"parent": "__default", "defkey": key}, "defvalue")
 
 
-def _blank_location_rows(doctype):
-	fields = ["name", "custom_job_location"]
-	if doctype == "HD Ticket":
-		fields.append("custom_erpnext_customer")
-	return frappe.get_all(doctype, filters={"custom_job_location": ["is", "not set"]}, fields=fields)
+# The coordinator (amc@fortunaindia.com) gets every new ticket and assigns the engineer by hand
+# (support/external_support.py), so they must see every ticket. Helpdesk's "Restrict tickets by
+# team" hides tickets of other teams; a team with "Ignore restrictions" lifts that for its
+# members, which is Helpdesk's own way to do it.
+COORDINATOR_TEAM = "Coordinator"
+COORDINATOR_TEAM_FLAG = "sas_fortuna_fortuna_impex_coordinator_team_v1"
 
 
-def _location_for_ticket(ticket):
-	from sas_fortuna.sas_fortuna.doctype.job_location.job_location import (
-		default_location,
-		location_for_customer,
-	)
+def ensure_coordinator_team():
+	"""Once per site: the Coordinator team (the coordinator, "Ignore restrictions" on). An admin may
+	change or delete it later; it is not put back."""
+	from sas_fortuna.support.external_support import coordinator_users
 
-	customer = ticket.get("custom_erpnext_customer")
-	return (customer and location_for_customer(customer)) or default_location()
-
-
-def _save_location(doctype, name, location):
-	# Field only: no save hooks, so a ticket's team and assignee stay as they are.
-	frappe.db.set_value(doctype, name, "custom_job_location", location, update_modified=False)
-
-
-def fill_blank_job_locations():
-	"""Once per site: engineers and tickets made before Job Locations (or before the Kolkata
-	default) get one: an engineer the default, a ticket its customer's address, else the default.
-	Runs after the staff sheet has placed its people. Waits while the default location is absent."""
-	from sas_fortuna.sas_fortuna.doctype.job_location.job_location import default_location
-
-	if not frappe.db.exists("DocType", "Job Location") or _flag_set(JOB_LOCATION_BACKFILL_FLAG):
+	if _flag_set(COORDINATOR_TEAM_FLAG) or not frappe.get_meta("HD Team").has_field("ignore_restrictions"):
 		return []
-	default = default_location()
-	if not default:
-		return []
+	users = [u for u in coordinator_users() if frappe.db.exists("HD Agent", u)]
+	if not users:
+		return []  # no coordinator agent yet: next migrate
 	done = []
-	for agent in _blank_location_rows("HD Agent"):
-		if not agent.custom_job_location:
-			_save_location("HD Agent", agent.name, default)
-			done.append(f"{agent.name}: Job Location {default}")
-	for ticket in _blank_location_rows("HD Ticket"):
-		location = None if ticket.custom_job_location else _location_for_ticket(ticket)
-		if location:
-			_save_location("HD Ticket", ticket.name, location)
-			done.append(f"Ticket {ticket.name}: Job Location {location}")
-	frappe.db.set_default(JOB_LOCATION_BACKFILL_FLAG, "1")
-	return done
-
-
-def location_team(base_team, job_location):
-	return f"{base_team} - {job_location}"
-
-
-def sync_job_location_teams():
-	"""Once per person: their Job Location (from the sheet's location) on the HD Agent, and
-	membership of the location team of each of their teams, e.g. Hardware Support - Mumbai.
-	The team and its Team Routing rows (same ticket types as the base team) are created when
-	missing. Someone without a User / agent yet is tried again next migrate."""
-	if not frappe.db.exists("DocType", "Job Location"):
-		return []
-	from sas_fortuna.sas_fortuna.doctype.job_location.job_location import (
-		default_location,
-		location_from_text,
-	)
-
-	synced = set(json.loads(frappe.db.get_default(STAFF_LOCATION_KEY) or "[]"))
-	done = []
-	for person in load_staff():
-		if person.email in synced or not person.agent:
-			continue
-		location = location_from_text(person.location)
-		user = find_user(person.email)
-		if not location or not user or not frappe.db.exists("HD Agent", user):
-			continue  # nothing to place, or not an agent yet: next migrate
-		# Blank, or the default a new HD Agent gets on insert: the sheet's place wins (once).
-		current = frappe.db.get_value("HD Agent", user, "custom_job_location")
-		if current != location and (not current or current == default_location()):
-			frappe.db.set_value("HD Agent", user, "custom_job_location", location)
-			done.append(f"{user}: Job Location {location}")
-		for base in person.teams:
-			done += _join_location_team(user, base, location)
-		synced.add(person.email)
-	frappe.db.set_default(STAFF_LOCATION_KEY, json.dumps(sorted(synced)))
-	return done
-
-
-def _join_location_team(user, base, location):
-	"""User into '<base> - <location>' (created when missing), plus its routing rows."""
-	from sas_fortuna.setup import ticketing
-
-	done = []
-	name = location_team(base, location)
-	if frappe.db.exists("HD Team", name):
-		team = frappe.get_doc("HD Team", name)
-		if user not in {m.user for m in team.users}:
-			team.append("users", {"user": user})
-			team.save(ignore_permissions=True)
-			done.append(f"{user}: team {name}")
+	if frappe.db.exists("HD Team", COORDINATOR_TEAM):
+		team = frappe.get_doc("HD Team", COORDINATOR_TEAM)
+		for user in users:
+			if user not in {m.user for m in team.users}:
+				team.append("users", {"user": user})
+		team.ignore_restrictions = 1
+		team.save(ignore_permissions=True)
+		done.append(f"Team {COORDINATOR_TEAM}: sees every ticket ({', '.join(users)})")
 	else:
-		# Helpdesk adds the team's round-robin Assignment Rule on insert.
-		frappe.get_doc({"doctype": "HD Team", "team_name": name, "users": [{"user": user}]}).insert(
-			ignore_permissions=True
-		)
-		done.append(f"Team {name} ({user})")
-	routes = ticketing._routes()
-	for ticket_type in [r.ticket_type for r in routes if r.team == base and not r.job_location]:
-		if not any(r.ticket_type == ticket_type and r.job_location == location for r in routes):
-			ticketing._insert_route(ticket_type, name, len(routes) + 1, job_location=location)
-			routes = ticketing._routes()
-			done.append(f"Route {ticket_type} at {location} -> {name}")
-	frappe.clear_document_cache(SETTINGS, SETTINGS)
+		frappe.get_doc(
+			{
+				"doctype": "HD Team",
+				"team_name": COORDINATOR_TEAM,
+				"ignore_restrictions": 1,
+				"users": [{"user": u} for u in users],
+			}
+		).insert(ignore_permissions=True)
+		done.append(f"Team {COORDINATOR_TEAM} ({', '.join(users)}): sees every ticket")
+	frappe.db.set_default(COORDINATOR_TEAM_FLAG, "1")
 	return done
 
 
 def enable_assign_within_team():
 	"""Once per site: Helpdesk > Settings > "Restrict agent assignment to selected team" on.
 	Note: the Helpdesk version in use (Nov 2026) shows this setting but its Assignee dropdown does
-	not read it; the list is narrowed by support/agent_filter.py. Kept on for when Helpdesk does.
+	not read it. Kept on for when Helpdesk does.
 	An admin may switch it off again; it is not switched back on."""
 	if frappe.db.get_default(ASSIGN_WITHIN_TEAM_FLAG) or not frappe.get_meta("HD Settings").has_field(
 		"assign_within_team"
@@ -1077,7 +930,7 @@ def _subject_form_script():
 	return _sync_form_script(FORM_SCRIPT, form_script_source(), apply_on_new_page=1)
 
 
-def _sync_form_script(name, source, apply_on_new_page):
+def _sync_form_script(name, source, apply_on_new_page, customer_portal=0):
 	"""Create or update an HD Ticket Helpdesk Form Script so it matches its file in the app.
 	The script is code, kept in git: it follows the file on every migrate."""
 	wanted = {
@@ -1085,7 +938,7 @@ def _sync_form_script(name, source, apply_on_new_page):
 		"apply_to": "Form",
 		"enabled": 1,
 		"apply_on_new_page": apply_on_new_page,
-		"apply_to_customer_portal": 0,
+		"apply_to_customer_portal": customer_portal,
 		"script": source,
 	}
 	if not frappe.db.exists("HD Form Script", name):
@@ -1108,6 +961,18 @@ TICKET_ACTIONS_FILE = "fortuna_ticket_actions.js"
 
 def ticket_actions_source():
 	return _read(TICKET_ACTIONS_FILE)
+
+
+# Customer's ticket page in Helpdesk (/helpdesk/my-tickets/<id>): star rating at the end once the
+# ticket is Resolved or Closed (support/ticket_rating.py; /tickets/<name> has its own card).
+TICKET_RATING_SCRIPT = "Fortuna Ticket Rating"
+TICKET_RATING_FILE = "fortuna_ticket_rating.js"
+
+
+def ensure_ticket_rating_script():
+	if not frappe.db.exists("DocType", "HD Form Script"):
+		return []
+	return _sync_form_script(TICKET_RATING_SCRIPT, _read(TICKET_RATING_FILE), apply_on_new_page=0, customer_portal=1)
 
 
 def ensure_ticket_actions_script():
@@ -1195,15 +1060,14 @@ STEPS = (
 	ensure_alert_cc,
 	sync_support_team,
 	grant_agent_manager,
-	seed_job_locations_once,
-	sync_job_location_teams,  # after the agents exist
-	fill_blank_job_locations,  # after the staff sheet has placed its people
 	enable_assign_within_team,
+	ensure_coordinator_team,
 	ensure_kb_articles,
 	ensure_ticket_subject_form,
 	ensure_ticket_subjects,
 	sync_subject_options,
 	ensure_ticket_actions_script,
+	ensure_ticket_rating_script,
 	ensure_acknowledgement_email,
 	# Employee Advance: notify the applicant's HOD + Accounts, not the whole HR Manager role.
 	_advance.ensure_hod_email_fields,

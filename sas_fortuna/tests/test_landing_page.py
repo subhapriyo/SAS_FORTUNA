@@ -73,7 +73,7 @@ class TestSidebar(IntegrationTestCase):
 		links = _links(_sidebar())
 		self.assertIn(("DocType", "HD Ticket"), links)
 		self.assertIn(("DocType", "HD Agent"), links)
-		self.assertIn(("DocType", "Job Location"), links)
+		self.assertNotIn(("DocType", "Job Location"), links)  # removed (remove_job_location patch)
 		self.assertIn(("URL", "/helpdesk"), links)
 
 	def test_keeps_every_doctype_and_report_of_the_module(self):

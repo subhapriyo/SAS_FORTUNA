@@ -1,8 +1,8 @@
 """Coordinator routing and external service providers (Fortuna review #6).
 
 Three things the review asks for:
-  * every new customer ticket is put in front of the Fortuna coordinator for triage, while the
-    team's round-robin assignment still runs as a fallback so nothing is ever stuck;
+  * every new ticket is assigned to the Fortuna coordinator (amc@fortunaindia.com), who then
+    assigns the engineer by hand. Tickets get no Team on creation, so no team round-robin runs;
   * a ticket can be handed to an outside dealer / service provider, modelled as a Supplier;
   * a Purchase Order can be raised to that Supplier, linked back to the ticket.
 
@@ -15,12 +15,12 @@ from frappe import _
 
 
 # ---------------------------------------------------------------------------
-# Coordinator inbox (keep the team auto-assignment as a fallback)
+# Coordinator: every new ticket is assigned to them, and they assign the engineer
 # ---------------------------------------------------------------------------
 def coordinator_users():
-	"""The coordinator user(s) a new ticket is shown to: the User at the support mailbox address
+	"""The coordinator user(s) a new ticket is assigned to: the User at the support mailbox address
 	(amc@fortunaindia.com) when one exists, else active agents who hold the AMC Team role. Empty
-	when none is found -- the team's assignment rule then stands on its own."""
+	when none is found: the ticket then waits unassigned and an error is logged."""
 	from sas_fortuna.support.ticket_emails import coordinator_email
 
 	email = coordinator_email()
@@ -33,13 +33,11 @@ def coordinator_users():
 
 
 def assign_to_coordinator(doc):
-	"""Put a new customer ticket in the coordinator's inbox (a ToDo), for triage and reassignment.
-	The team's round-robin assignment still runs, so the ticket is never stuck if the coordinator
-	is away. Internal tickets with no customer are left alone."""
-	if not (doc.get("customer") or doc.get("custom_erpnext_customer")):
-		return
+	"""Assign every new ticket to the coordinator (a ToDo); they assign the engineer by hand.
+	A problem is logged and never stops the ticket from being created."""
 	users = coordinator_users()
 	if not users:
+		frappe.log_error(title=f"sas_fortuna: no coordinator to assign ticket {doc.name} to")
 		return
 	from frappe.desk.form.assign_to import add
 
@@ -49,7 +47,7 @@ def assign_to_coordinator(doc):
 				"assign_to": users,
 				"doctype": "HD Ticket",
 				"name": doc.name,
-				"description": _("New ticket for coordinator review"),
+				"description": _("New ticket: assign it to an engineer"),
 			}
 		)
 	except Exception:

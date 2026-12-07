@@ -34,9 +34,9 @@ def get_portal_customer(user=None):
 
 @frappe.whitelist()
 def customer_ticket_types():
-	"""Ticket types a customer can pick: those routed to a team (Fortuna Support Settings > Team
-	Routing), so every portal ticket reaches the right team and gets an agent. Each type once,
-	though it may be routed per Job Location."""
+	"""Ticket types a customer can pick: the types listed in Fortuna Support Settings > Team
+	Routing, each once. (A ticket no longer gets its Team from that table: every new ticket goes
+	to the coordinator, who assigns it by hand.)"""
 	from sas_fortuna.support.utils import get_settings
 
 	return list(dict.fromkeys(row.ticket_type for row in get_settings().team_routing if row.ticket_type))

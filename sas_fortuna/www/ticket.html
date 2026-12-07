@@ -88,4 +88,73 @@
 		{% if description %}<div class="tk-text">{{ description }}</div>{% else %}<p class="tk-text text-muted">{{ _("No messages yet.") }}</p>{% endif %}
 	{% endfor %}
 </div>
+
+{# ---- Star rating: once the ticket is Resolved or Closed (support/ticket_rating.py) ---- #}
+{% if rating and (rating.stars or rating.can_rate) %}
+<style>
+	.tk-stars { display: inline-flex; gap: 4px; font-size: 28px; line-height: 1; }
+	.tk-star { background: none; border: 0; padding: 0 2px; cursor: pointer; color: var(--gray-400, #c0c6cc); }
+	.tk-star.on { color: #f5a623; }
+	.tk-stars.done .tk-star { cursor: default; }
+	.tk-rate textarea { width: 100%; margin: 10px 0; min-height: 70px; }
+	.tk-rate .tk-err { color: var(--red-500, #e03131); font-size: 13px; margin-top: 6px; }
+</style>
+<div class="tk-card tk-rate" id="tk-rate">
+	<h5>{{ _("Rate this ticket") }}</h5>
+	{% if rating.stars %}
+	<div class="tk-stars done" aria-label="{{ rating.stars }} / 5">
+		{% for i in range(1, 6) %}<span class="tk-star {% if i <= rating.stars %}on{% endif %}">&#9733;</span>{% endfor %}
+	</div>
+	{% if rating.comment %}<div class="tk-text" style="margin-top:8px">{{ rating.comment | e }}</div>{% endif %}
+	<p class="tk-meta">{{ _("Thank you for your feedback.") }}</p>
+	{% else %}
+	<p class="tk-text">{{ _("How did we do? Your rating helps us improve.") }}</p>
+	<div class="tk-stars" role="radiogroup" aria-label="{{ _('Rating') }}">
+		{% for i in range(1, 6) %}<button type="button" class="tk-star" data-stars="{{ i }}" role="radio" aria-checked="false" aria-label="{{ i }} / 5">&#9733;</button>{% endfor %}
+	</div>
+	<textarea class="form-control" maxlength="2000" placeholder="{{ _('Anything you would like to add? (optional)') }}"></textarea>
+	<button type="button" class="btn btn-primary btn-sm tk-rate-send" disabled>{{ _("Submit rating") }}</button>
+	<div class="tk-err" hidden></div>
+	{% endif %}
+</div>
+{% if rating.can_rate %}
+<script>
+	frappe.ready(() => {
+		const box = document.getElementById("tk-rate");
+		if (!box) return;
+		const stars = [...box.querySelectorAll(".tk-star")];
+		const send = box.querySelector(".tk-rate-send");
+		const err = box.querySelector(".tk-err");
+		let picked = 0;
+		const paint = (n) => stars.forEach((s, i) => s.classList.toggle("on", i < n));
+		stars.forEach((star) => {
+			const n = Number(star.dataset.stars);
+			star.addEventListener("mouseenter", () => paint(n));
+			star.addEventListener("mouseleave", () => paint(picked));
+			star.addEventListener("click", () => {
+				picked = n;
+				stars.forEach((s, i) => s.setAttribute("aria-checked", String(i + 1 === n)));
+				paint(picked);
+				send.disabled = false;
+			});
+		});
+		send.addEventListener("click", () => {
+			if (!picked) return;
+			send.disabled = true;
+			err.hidden = true;
+			frappe.call({
+				method: "sas_fortuna.support.ticket_rating.submit_rating",
+				args: { ticket: {{ doc.name | tojson }}, stars: picked, comment: box.querySelector("textarea").value },
+				callback: () => window.location.reload(),
+				error: (r) => {
+					send.disabled = false;
+					err.textContent = {{ _("Could not save your rating. Please try again.") | tojson }};
+					err.hidden = false;
+				},
+			});
+		});
+	});
+</script>
+{% endif %}
+{% endif %}
 {% endblock %}

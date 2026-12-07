@@ -1,4 +1,4 @@
-"""Helpdesk's New Ticket form, server side: Customer first for agents, no Job Location.
+"""Helpdesk's New Ticket form, server side: Customer first for agents.
 
 What lives here
 	get_template()          Helpdesk's template call, adjusted per viewer (hooks.py routes
@@ -7,13 +7,10 @@ What lives here
 	serial_product()        the Item Name shown once an agent picks a unit
 	search_link()           Frappe's Link search; on Helpdesk pages a Customer gets a short line
 	                        (group · mobile) instead of ERPNext's whole address
-	job_location_for()      a customer's branch: Ship To (else Bill To) city/state, else Kolkata
 
 How the pieces fit
-	- Job Location is nobody's choice on this form. On save it comes from the customer's Ship
-	  To address, else Bill To (support/hd_ticket.py apply_job_location), and the team's
-	  Assignment Rule gives the ticket to an engineer at that branch
-	  (overrides/assignment_rule.py). Agents can correct it on the ticket later.
+	- Nobody picks a Team or an engineer here: every new ticket is assigned to the coordinator
+	  (amc@fortunaindia.com), who assigns the engineer by hand (support/external_support.py).
 	- The customer portal uses the same template; there the customer is known from the login,
 	  so the Customer row is agents-only (setup/support_desk.py TICKET_FORM_FIELDS).
 	- The page side is setup/data/fortuna_new_ticket_form.js.
@@ -24,18 +21,11 @@ from urllib.parse import urlparse
 import frappe
 from frappe import _
 
-from sas_fortuna.sas_fortuna.doctype.job_location.job_location import (
-	default_location,
-	location_for_customer,
-)
 from sas_fortuna.support.utils import is_helpdesk_agent
 
 CUSTOMER_FIELD = "custom_erpnext_customer"
 SERIAL_FIELD = "custom_serial_no"
 ITEM_NAME_FIELD = "custom_product_name"  # labelled "Item Name"; the fieldname predates the label
-
-# On the template for the agent's ticket sidebar, but never asked for when creating a ticket.
-NOT_ON_NEW_FORM = {"custom_job_location"}
 
 # The most units offered for one customer; a bigger customer is searched by serial instead.
 MAX_SERIALS = 500
@@ -54,7 +44,6 @@ def _agents_only(message):
 def get_template(name):
 	"""Helpdesk's template for the New Ticket page, adjusted:
 
-	everyone  no Job Location (set on save from the Ship To address)
 	agents    the Customer row reads "Customer" (its field is labelled "ERPNext Customer"), and can
 	          be picked: the field is read only on the ticket itself (it comes from the unit or
 	          the sender), and Helpdesk 16.2 disables read-only fields on this page
@@ -65,7 +54,6 @@ def get_template(name):
 	from helpdesk.helpdesk.doctype.hd_ticket_template.api import get_one
 
 	template = get_one(name)
-	template["fields"] = [f for f in template.get("fields") or [] if f.fieldname not in NOT_ON_NEW_FORM]
 	if not is_helpdesk_agent():
 		return template
 
@@ -215,12 +203,3 @@ def customer_line(customer):
 	if not row:
 		return ""
 	return " · ".join(p for p in (row.customer_group, row.mobile_no) if p)
-
-
-# ---------------------------------------------------------------------------
-# 4. Which branch serves the customer
-# ---------------------------------------------------------------------------
-def job_location_for(customer):
-	"""The Job Location serving the customer's Ship To address (else Bill To): its city, else its
-	state; the default location (Kolkata) when none does, or when there is no customer or address."""
-	return (customer and location_for_customer(customer)) or default_location()

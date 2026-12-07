@@ -15,7 +15,7 @@ Permissions Manager:
   7. Portal menu ......... Tickets + Repairs in the customer portal; Issues switched off once
   8. Helpdesk role ....... "HD Customer" for portal users (New ticket / Reply on /tickets)
   9. Ticket form ......... Default template: Ticket Type + Serial No (customer's New ticket form),
-                           Job Location (agents' ticket sidebar only); Resolution Details is not
+                           agent-only rows; Resolution Details is not
                            in the sidebar (entered through the Resolution pop-up); Resolution
                            History table on HD Ticket (Desk form, read only)
  10. Ticketing ........... setup/ticketing.py ensure(): Ticket Types, Paused status, Teams,
@@ -26,6 +26,8 @@ files under sas_fortuna/sas_fortuna/doctype and are synced by migrate before
 this runs. Because this script owns these Custom Fields, do NOT also export
 them as fixtures.
 """
+
+import json
 
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
@@ -46,6 +48,7 @@ def execute():
 	_create_stock_entry_types()
 	_create_custom_fields()
 	_order_ticket_fields()
+	_desk_ticket_layout()
 	_sync_serial_visibility()
 	_item_name_label()
 	_add_permissions()
@@ -102,11 +105,11 @@ def _portal_menu():
 # agent) and no serial (so no warranty check). In this order, first row first.
 #   url_method  where the field's choices come from (support/portal.py)
 #   visible_to  "Agents" keeps a field off the customer portal. Helpdesk 16 reads only this;
-#               its older hide_from_customer flag is ignored (that showed Job Location to
-#               customers), so setup also corrects it on rows that already exist.
+#               its older hide_from_customer flag is ignored, so setup also corrects it on
+#               rows that already exist.
 TICKET_FORM_FIELDS = [
 	{
-		# Agents start here: the customer decides Job Location and which units are offered
+		# Agents start here: the customer decides which units are offered
 		# (support/new_ticket.py; the page side is setup/data/fortuna_new_ticket_form.js).
 		# A portal customer is known from their login, so they never see it.
 		"fieldname": "custom_erpnext_customer",
@@ -177,20 +180,35 @@ TICKET_FORM_FIELDS = [
 		"placeholder": "Remarks",
 	},
 	{
-		# The agent's ticket sidebar only: it is set on save from the customer's Ship To address
-		# (Kolkata when none matches), never asked for on the New Ticket form (support/new_ticket.py
-		# drops it there). An agent may correct it in the sidebar, which re-routes the ticket.
-		"fieldname": "custom_job_location",
+		# The Subject dropdown (added by setup/fortuna_impex.py, same values as its
+		# SUBJECT_TEMPLATE_ROW). Managed here so it keeps its place after Remarks: a row this list
+		# doesn't manage is pushed to the end when the managed rows are drawn together.
+		"fieldname": "custom_issue_subject",
+		"required": 1,
+		"placeholder": "Choose the closest subject",
+	},
+	{
+		# C6 (review #6), agents only: the coordinator can log a ticket that an outside service
+		# provider (a Supplier) will handle straight from the New Ticket page. Service Provider
+		# follows the tick through the field's own depends_on (eval:doc.custom_external_support),
+		# which the Helpdesk form honours. The Service PO is raised later from the ticket.
+		"fieldname": "custom_external_support",
 		"required": 0,
 		"visible_to": "Agents",
-		"placeholder": "Job Location",
+	},
+	{
+		"fieldname": "custom_service_provider",
+		"required": 0,
+		"visible_to": "Agents",
+		"placeholder": "Service Provider (Supplier)",
 	},
 ]
 
 # Rows this app once added and has since taken back out. resolution_details: entered only through
 # the Resolution pop-up (so every resolution reaches the Resolution History) and shown read-only
-# as a ticket comment; an editable sidebar box would bypass both.
-REMOVED_TICKET_FORM_FIELDS = ["resolution_details", "custom_serial_not_available"]
+# as a ticket comment; an editable sidebar box would bypass both. custom_job_location: Job Location
+# was removed (patches/v16_0/remove_job_location.py); a row left for it would point at nothing.
+REMOVED_TICKET_FORM_FIELDS = ["resolution_details", "custom_serial_not_available", "custom_job_location"]
 
 
 def _helpdesk_ticket_form():
@@ -218,6 +236,10 @@ def _helpdesk_ticket_form():
 	for i, field in enumerate(TICKET_FORM_FIELDS):
 		row = rows.get(field["fieldname"])
 		if not row:
+			# A custom field another setup step creates (e.g. the Subject dropdown) may not
+			# exist yet on a fresh site: add its row on a later migrate.
+			if not frappe.get_meta("HD Ticket").has_field(field["fieldname"]):
+				continue
 			row = template.append("fields", field)
 			before = rows.get(TICKET_FORM_FIELDS[i - 1]["fieldname"]) if i else None
 			if before:  # move it up, next to the row it follows
@@ -292,7 +314,6 @@ DESK_TICKET_FIELD_ORDER = [
 	"custom_remarks",
 	"custom_product_cb",
 	"custom_support_type",
-	"custom_job_location",
 ]
 
 
@@ -312,6 +333,160 @@ def _order_ticket_fields():
 		if previous and frappe.db.get_value("Custom Field", name, "insert_after") != previous:
 			frappe.db.set_value("Custom Field", name, "insert_after", previous)
 		previous = fieldname
+	frappe.clear_cache(doctype="HD Ticket")
+
+
+# The Desk HD Ticket form laid out like Helpdesk's New Ticket page (/helpdesk/tickets/new):
+# three fields a row, in the same order, then Description. Desk fills a section column by
+# column, so each row is its own borderless section of three columns. public/js/hd_ticket.js
+# hides everything below Description (and the other tabs) while the ticket is new; a saved
+# ticket shows these rows first, then the sections it always had.
+#   row 1  Customer | Ticket Type | Serial Number Available?
+#   row 2  Serial No / Service Basis | Item Name / Invoice No + Date | Contact Name
+#   row 3  Contact Mobile | Contact Email | Remarks
+#   row 4  Issue Subject (+ Subject, shown as "Describe your issue" for Others)
+#   row 5  External Support | Service Provider | Service PO (saved tickets)
+DESK_LAYOUT_BREAKS = {
+	# fieldname: (fieldtype, label); a section without a label has no border
+	"custom_nt_row1": ("Section Break", None),
+	"custom_nt_row1_cb1": ("Column Break", None),
+	"custom_nt_row1_cb2": ("Column Break", None),
+	"custom_nt_row2": ("Section Break", None),
+	"custom_nt_row2_cb1": ("Column Break", None),
+	"custom_nt_row2_cb2": ("Column Break", None),
+	"custom_nt_row3": ("Section Break", None),
+	"custom_nt_row3_cb1": ("Column Break", None),
+	"custom_nt_row3_cb2": ("Column Break", None),
+	"custom_nt_row4": ("Section Break", None),
+	"custom_nt_row4_cb1": ("Column Break", None),
+	"custom_nt_row4_cb2": ("Column Break", None),
+	"custom_nt_row5": ("Section Break", None),
+	"custom_nt_row5_cb1": ("Column Break", None),
+	"custom_nt_row5_cb2": ("Column Break", None),
+	"custom_nt_desc": ("Section Break", None),
+	"custom_nt_coverage": ("Section Break", "Product & Coverage"),
+}
+
+# The top of the Desk form, in order. Every other HD Ticket field keeps its current order after
+# these (the Legacy section, then the SLA, Response, Resolution, Reference and Feedback tabs).
+DESK_TICKET_LAYOUT = [
+	"custom_product_tab",
+	"custom_nt_row1",
+	"custom_erpnext_customer",
+	"custom_nt_row1_cb1",
+	"ticket_type",
+	"custom_nt_row1_cb2",
+	"custom_serial_available",
+	"custom_nt_row2",
+	"custom_serial_no",
+	"custom_service_basis",
+	"custom_nt_row2_cb1",
+	"custom_product_name",
+	"custom_manual_invoice_no",
+	"custom_manual_invoice_date",
+	"custom_nt_row2_cb2",
+	"custom_contact_name",
+	"custom_nt_row3",
+	"custom_contact_mobile",
+	"custom_nt_row3_cb1",
+	"custom_contact_email",
+	"custom_nt_row3_cb2",
+	"custom_remarks",
+	"custom_nt_row4",
+	"custom_issue_subject",
+	"subject",
+	"custom_nt_row4_cb1",
+	"custom_nt_row4_cb2",
+	"custom_nt_row5",
+	"custom_external_support",
+	"custom_nt_row5_cb1",
+	"custom_service_provider",
+	"custom_nt_row5_cb2",
+	"custom_service_po",
+	"custom_nt_desc",
+	"description",
+	# Saved tickets only (hidden while new): what the unit and its cover say.
+	"custom_nt_coverage",
+	"custom_product_model",
+	"custom_support_type",
+	"custom_product_cb",
+	"custom_invoice_no",
+	"custom_invoice_date",
+	"custom_call_closing_date",
+	"custom_contact_cb",
+	"custom_warranty_end",
+	"custom_amc_expiry",
+	"custom_links_section",
+	"custom_sales_order",
+	"custom_repair_order",
+	"custom_repair_status",
+	"custom_task",
+	"subject_section",
+	"raised_by",
+	"status",
+	"priority",
+	"status_category",
+	"cb00",
+	"agent_group",
+	"summary",
+	"sb_details",
+	"template",
+	"key",
+]
+
+
+def _desk_ticket_layout():
+	"""Lay the Desk HD Ticket form out as DESK_TICKET_LAYOUT, through the field_order property
+	setter (what Customize Form saves), so standard and custom fields can be mixed in one order.
+
+	Only an order this app wrote is replaced: once someone rearranges the form in Customize Form
+	(a field_order that is not system generated), theirs is kept. A field in the list that is not
+	on this site yet is left out until a later migrate."""
+	if not frappe.db.exists("DocType", "HD Ticket"):
+		return
+	for fieldname, (fieldtype, label) in DESK_LAYOUT_BREAKS.items():
+		if frappe.db.exists("Custom Field", {"dt": "HD Ticket", "fieldname": fieldname}):
+			continue
+		frappe.get_doc(
+			{
+				"doctype": "Custom Field",
+				"dt": "HD Ticket",
+				"module": MODULE,
+				"fieldname": fieldname,
+				"fieldtype": fieldtype,
+				"label": label,
+				"hide_border": 0 if label else 1,
+				"insert_after": "custom_product_tab",  # the field_order below places it
+			}
+		).insert(ignore_permissions=True)
+
+	existing = frappe.db.get_value(
+		"Property Setter",
+		{"doc_type": "HD Ticket", "property": "field_order"},
+		["name", "value", "is_system_generated"],
+		as_dict=True,
+	)
+	if existing and not existing.is_system_generated:
+		return  # rearranged in Customize Form: leave it
+
+	frappe.clear_cache(doctype="HD Ticket")
+	current = [df.fieldname for df in frappe.get_meta("HD Ticket", cached=False).fields]
+	have = set(current)
+	head = [f for f in DESK_TICKET_LAYOUT if f in have]
+	placed = set(head)
+	order = head + [f for f in current if f not in placed]
+	value = json.dumps(order)
+	if existing and existing.value == value:
+		return
+	frappe.make_property_setter(
+		{
+			"doctype": "HD Ticket",
+			"doctype_or_field": "DocType",
+			"property": "field_order",
+			"value": value,
+		},
+		is_system_generated=True,
+	)
 	frappe.clear_cache(doctype="HD Ticket")
 
 
@@ -594,14 +769,6 @@ HD_TICKET_FIELDS = _chain(
 			options="\nWarranty\nAMC\nPaid Service",
 			in_standard_filter=1,
 		),
-		{
-			# From the customer's address (support/hd_ticket.py); with the Ticket Type it picks the team.
-			"fieldname": "custom_job_location",
-			"fieldtype": "Link",
-			"label": "Job Location",
-			"options": "Job Location",
-			"in_standard_filter": 1,
-		},
 		_ro(fieldname="custom_invoice_no", fieldtype="Data", label="Invoice No"),
 		_ro(fieldname="custom_invoice_date", fieldtype="Date", label="Invoice Date"),
 		_ro(fieldname="custom_warranty_end", fieldtype="Date", label="Warranty End"),
@@ -796,20 +963,6 @@ CUSTOM_FIELDS = {
 	"Serial No": SERIAL_NO_FIELDS,
 	"Item": ITEM_FIELDS,
 	"HD Ticket": HD_TICKET_FIELDS + RESOLUTION_HISTORY_FIELDS,
-	# Where the engineer works; location teams (Hardware Support - Kolkata) are built from it.
-	"HD Agent": _chain(
-		[
-			{
-				"fieldname": "custom_job_location",
-				"fieldtype": "Link",
-				"label": "Job Location",
-				"options": "Job Location",
-				"in_list_view": 1,
-				"in_standard_filter": 1,
-			}
-		],
-		after="agent_name",
-	),
 	# C2: the Head of this department (team), CC'd on closure e-mails (support/ticket_emails.py).
 	"HD Team": _chain(
 		[{"fieldname": "custom_hod_email", "fieldtype": "Data", "label": "HOD Email", "options": "Email"}]
@@ -915,6 +1068,9 @@ def _create_custom_fields():
 # DocTypes sync). The roles below are added here as Custom DocPerms, once.
 PERMISSIONS = {
 	"Fortuna Support Settings": {"Support Manager": ["read", "write"]},
+	# The ticket's Service Provider (External Support) is a Supplier: agents pick it from the
+	# Helpdesk sidebar. Select only: they can search and pick one, not open Supplier records.
+	"Supplier": {"Agent": ["select"]},
 	"Repair Order": {
 		"Agent": ["read", "write", "create", "print", "email", "report"],
 		"Service Engineer": ["read", "write", "print", "report"],
@@ -960,6 +1116,8 @@ def _add_permissions():
 				add_permission(doctype, role, 0)
 				for ptype in ptypes:
 					update_permission_property(doctype, role, 0, ptype, 1)
+				if "read" not in ptypes:  # add_permission turns read on; "select" means pick only
+					update_permission_property(doctype, role, 0, "read", 0)
 			except Exception:
 				# Never block a migrate over a permission row; set it by hand instead.
 				frappe.log_error(title=f"sas_fortuna: permission {doctype} / {role} not set")
@@ -1053,14 +1211,14 @@ LANDING_SECTIONS = [
 				"Tickets",
 				"doctype",
 				"HD Ticket",
-				"Every ticket with its branch, team and status; filter by Job Location.",
+				"Every ticket with its team, assignee and status.",
 				"tag",
 			),
 			(
 				"Support Engineers",
 				"doctype",
 				"HD Agent",
-				"Each engineer with their branch (Job Location).",
+				"Each engineer, active or not.",
 				"users",
 			),
 		],
@@ -1091,13 +1249,6 @@ LANDING_SECTIONS = [
 				"HD Team",
 				"Software, Hardware and Post-Installation agents.",
 				"users",
-			),
-			(
-				"Job Locations",
-				"doctype",
-				"Job Location",
-				"Branches, the cities/states they serve and their invoice prefix key.",
-				"pass",
 			),
 			(
 				"Support Mailbox",

@@ -10,7 +10,10 @@ const path = require("node:path");
 const SOURCE = fs.readFileSync(path.join(__dirname, "..", "hd_ticket.js"), "utf8");
 const NEED = /^Please add a resolution message\.$/; // the exact error text
 
-function form(doc, { contacts = {}, isNew = false } = {}) {
+// The Issue Subject choices per Ticket Type (ticket_subjects stand-in), "Others" last.
+const SUBJECTS = { Hardware: ["Device not powering on", "Others"] };
+
+function form(doc, { contacts = {}, isNew = false, meta = null } = {}) {
 	const handlers = {};
 	const seen = { dialogs: [], values: [], saved: 0, alerts: [], df: [] };
 	class Dialog {
@@ -33,7 +36,16 @@ function form(doc, { contacts = {}, isNew = false } = {}) {
 		utils: { escape_html: (s) => s.replace(/</g, "&lt;").replace(/>/g, "&gt;") },
 		// new_ticket_defaults stand-in: answers with the contact set up for this customer.
 		// A customer mapped to "ERROR" makes the lookup fail, to exercise the error path.
-		call: ({ args, callback, error }) => {
+		call: ({ method, args, callback, error }) => {
+			if (method === "sas_fortuna.support.portal.ticket_subjects") {
+				const message = SUBJECTS[args.ticket_type] || ["Others"];
+				if (callback) callback({ message });
+				return Promise.resolve({ message });
+			}
+			if (method === "frappe.client.get_single_value") {
+				if (callback) callback({ message: "Open" }); // HD Settings default_ticket_status
+				return Promise.resolve({ message: "Open" });
+			}
 			const answer = contacts[args.customer];
 			if (answer === "ERROR") {
 				if (error) error({ message: "denied" });
@@ -49,6 +61,7 @@ function form(doc, { contacts = {}, isNew = false } = {}) {
 	new Function("frappe", "__", SOURCE)(frappe, __);
 	const frm = {
 		doc: { name: "0011", status: "Open", ...doc },
+		meta,
 		is_new: () => isNew,
 		set_query: () => {},
 		add_custom_button: () => {},
@@ -79,7 +92,23 @@ function form(doc, { contacts = {}, isNew = false } = {}) {
 		frm.doc.custom_serial_available = value;
 		if (handlers.custom_serial_available) handlers.custom_serial_available(frm);
 	};
-	return { frm, seen, pick, pickCustomer, pickAvailability, handlers };
+	// Desk runs a field's handler when its value changes, set_value included.
+	const realSetValue = frm.set_value;
+	frm.set_value = function (field, value) {
+		const changed = this.doc[field] !== value;
+		const out = realSetValue.call(this, field, value);
+		if (changed && handlers[field] && field !== "status") handlers[field](this);
+		return out;
+	};
+	const pickType = (value) => {
+		frm.doc.ticket_type = value;
+		handlers.ticket_type(frm);
+	};
+	const pickIssue = (value) => {
+		frm.doc.custom_issue_subject = value;
+		handlers.custom_issue_subject(frm);
+	};
+	return { frm, seen, pick, pickCustomer, pickAvailability, pickType, pickIssue, handlers };
 }
 
 test("picking Resolved without a resolution opens the pop-up", () => {
@@ -149,31 +178,21 @@ test("closing the pop-up without a resolution: error, status goes back", () => {
 // Ticket_new.docx: the Desk form behaves like the Helpdesk portal New Ticket.
 const df = (seen, field, prop) => seen.df.filter((d) => d[0] === field && d[1] === prop).at(-1);
 
-test("a new ticket lets the agent pick the Customer and hides Job Location", () => {
+test("a new ticket lets the agent pick the Customer", () => {
 	const { seen } = form({}, { isNew: true });
 	assert.deepEqual(df(seen, "custom_erpnext_customer", "read_only"), [
 		"custom_erpnext_customer",
 		"read_only",
 		0,
 	]);
-	assert.deepEqual(df(seen, "custom_job_location", "hidden"), [
-		"custom_job_location",
-		"hidden",
-		1,
-	]);
 });
 
-test("a saved ticket locks the Customer and shows Job Location in the sidebar", () => {
+test("a saved ticket locks the Customer", () => {
 	const { seen } = form(); // isNew defaults to false
 	assert.deepEqual(df(seen, "custom_erpnext_customer", "read_only"), [
 		"custom_erpnext_customer",
 		"read_only",
 		1,
-	]);
-	assert.deepEqual(df(seen, "custom_job_location", "hidden"), [
-		"custom_job_location",
-		"hidden",
-		0,
 	]);
 });
 
@@ -237,4 +256,92 @@ test("Serial Number Available defaults to Yes and switching paths is mutually ex
 	assert.equal(frm.doc.custom_manual_invoice_no, null);
 	assert.equal(frm.doc.custom_manual_invoice_date, null);
 	assert.deepEqual(df(seen, "custom_serial_no", "hidden"), ["custom_serial_no", "hidden", 0]);
+});
+
+// The Desk New Ticket laid out like Helpdesk's New Ticket page (setup/support_desk.py
+// DESK_TICKET_LAYOUT gives the order; the form script shows only those rows while new).
+const TABS_META = {
+	fields: [
+		{ fieldname: "custom_product_tab", fieldtype: "Tab Break" },
+		{ fieldname: "sla_tab", fieldtype: "Tab Break" },
+		{ fieldname: "reference_tab", fieldtype: "Tab Break" },
+	],
+};
+const SECTIONS = ["custom_nt_coverage", "custom_links_section", "subject_section", "sb_details"];
+
+test("a new ticket shows only the Helpdesk rows: other sections and tabs are hidden", () => {
+	const { seen } = form({}, { isNew: true, meta: TABS_META });
+	for (const f of [...SECTIONS, "sla_tab", "reference_tab"]) {
+		assert.deepEqual(df(seen, f, "hidden"), [f, "hidden", 1], f);
+	}
+	assert.equal(df(seen, "custom_product_tab", "hidden"), undefined); // the first tab stays
+	assert.deepEqual(df(seen, "custom_erpnext_customer", "label"), [
+		"custom_erpnext_customer",
+		"label",
+		"Customer",
+	]);
+	for (const f of ["ticket_type", "custom_issue_subject", "description"]) {
+		assert.deepEqual(df(seen, f, "reqd"), [f, "reqd", 1], f);
+	}
+});
+
+test("a saved ticket shows every section and tab again, nothing extra required", () => {
+	const { seen } = form({}, { meta: TABS_META });
+	for (const f of [...SECTIONS, "sla_tab", "reference_tab"]) {
+		assert.deepEqual(df(seen, f, "hidden"), [f, "hidden", 0], f);
+	}
+	assert.deepEqual(df(seen, "custom_issue_subject", "reqd"), ["custom_issue_subject", "reqd", 0]);
+	assert.deepEqual(df(seen, "subject", "hidden"), ["subject", "hidden", 0]); // Subject shows
+});
+
+test("a new ticket gets Helpdesk's default status, since Status is hidden but required", () => {
+	const { frm } = form({ status: "" }, { isNew: true });
+	assert.equal(frm.doc.status, "Open");
+});
+
+test("Issue Subject choices follow the Ticket Type, Others last", () => {
+	const { seen, pickType } = form({}, { isNew: true });
+	pickType("Hardware");
+	assert.deepEqual(df(seen, "custom_issue_subject", "options"), [
+		"custom_issue_subject",
+		"options",
+		"\nDevice not powering on\nOthers",
+	]);
+});
+
+test("picking an Issue Subject fills Subject and keeps its box hidden", () => {
+	const { frm, seen, pickType, pickIssue } = form({}, { isNew: true });
+	assert.deepEqual(df(seen, "subject", "hidden"), ["subject", "hidden", 1]);
+	pickType("Hardware");
+	pickIssue("Device not powering on");
+	assert.equal(frm.doc.subject, "Device not powering on");
+	assert.deepEqual(df(seen, "subject", "hidden"), ["subject", "hidden", 1]);
+});
+
+test("Others empties Subject and shows it as 'Describe your issue'", () => {
+	const { frm, seen, pickType, pickIssue } = form({}, { isNew: true });
+	pickType("Hardware");
+	pickIssue("Device not powering on");
+	pickIssue("Others");
+	assert.equal(frm.doc.subject, "");
+	assert.deepEqual(df(seen, "subject", "hidden"), ["subject", "hidden", 0]);
+	assert.deepEqual(df(seen, "subject", "label"), ["subject", "label", "Describe your issue"]);
+});
+
+test("changing the Ticket Type on a new ticket starts the subject again", () => {
+	const { frm, pickType, pickIssue } = form({}, { isNew: true });
+	pickType("Hardware");
+	pickIssue("Device not powering on");
+	pickType("Software");
+	assert.equal(frm.doc.custom_issue_subject, "");
+	assert.equal(frm.doc.subject, "");
+});
+
+test("a saved ticket keeps its subject when its Issue Subject is no longer listed", () => {
+	const { seen } = form({ ticket_type: "Hardware", custom_issue_subject: "Old wording" });
+	assert.deepEqual(df(seen, "custom_issue_subject", "options"), [
+		"custom_issue_subject",
+		"options",
+		"\nOld wording\nDevice not powering on\nOthers",
+	]);
 });

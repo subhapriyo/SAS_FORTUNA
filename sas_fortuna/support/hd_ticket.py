@@ -1,14 +1,14 @@
 """Doc-event hooks for Helpdesk 'HD Ticket'  (C1, C2, C3, F7, N4, N5).
 
 Wired in hooks.py -> doc_events["HD Ticket"].
-Kept small on purpose: routing comes from Fortuna Support Settings,
-SLA and assignment stay in Helpdesk configuration.
+Kept small on purpose. A new ticket gets no Team and goes to the Fortuna coordinator
+(amc@fortunaindia.com), who assigns the engineer by hand (support/external_support.py).
+SLA stays in Helpdesk configuration.
 """
 
 import frappe
 from frappe import _
 
-from sas_fortuna.support.new_ticket import job_location_for
 from sas_fortuna.support.utils import (
 	get_erpnext_customer,
 	get_hd_customer,
@@ -33,7 +33,8 @@ def after_insert(doc, method=None):
 	from sas_fortuna.support.ticket_emails import notify_coordinator_new_ticket
 
 	notify_coordinator_new_ticket(doc)
-	# C6: put the ticket in the coordinator's inbox too (the team auto-assignment stays as fallback).
+	# Every new ticket is assigned to the coordinator (amc@fortunaindia.com) only; they assign the
+	# engineer by hand. No Team is set, so no team round-robin runs.
 	from sas_fortuna.support.external_support import assign_to_coordinator
 
 	assign_to_coordinator(doc)
@@ -65,8 +66,6 @@ def validate(doc, method=None):
 	apply_serial_fallback(doc)  # C3: handle "serial not available" (basis + manual invoice)
 	apply_customer_from_sender(doc)  # after the serial: the unit's owner wins
 	apply_contact_details(doc)  # C1: creator's name / mobile / e-mail, for the report and e-mails
-	apply_job_location(doc)  # needs the customer
-	route_to_team(doc)  # needs the ticket type and the job location
 	require_resolution_notes(doc)
 	apply_call_closing_date(doc)  # C1: stamp / clear the closing date after the resolution check
 	validate_legacy(doc)  # imported old tickets only: number, dates
@@ -235,71 +234,6 @@ def on_update(doc, method=None):
 
 
 # ---------------------------------------------------------------------------
-# Job Location: where the customer is, so which branch's engineers take the ticket
-# ---------------------------------------------------------------------------
-def apply_job_location(doc):
-	"""Fill a ticket's Job Location when blank: the branch serving its customer's Ship To city
-	(else state), Kolkata when none does or there is no customer. Nobody picks it on the New
-	Ticket form; the team's Assignment Rule then gives the ticket to an engineer at that branch
-	(overrides/assignment_rule.py). An agent may correct it later in the ticket sidebar;
-	route_to_team then moves the ticket."""
-	if doc.get("custom_job_location"):
-		return
-	doc.custom_job_location = job_location_for(doc.get("custom_erpnext_customer"))
-
-
-# ---------------------------------------------------------------------------
-# C1  Ticket Type + Job Location -> Team
-# ---------------------------------------------------------------------------
-def route_to_team(doc):
-	"""Set the team from Fortuna Support Settings > Team Routing.
-
-	The team's own assignment rule (round robin) then picks the agent, and the ticket page's
-	Assignee list shows that team at the ticket's Job Location (support/agent_filter.py).
-	  - no team yet -> the routed team
-	  - ticket type or job location changed -> the newly routed team, unless an agent had picked
-	    a team that routing never gives (a hand-picked team is kept)
-	"""
-	if not doc.get("ticket_type"):
-		return
-	routes = get_settings().team_routing
-	team = team_for(doc.ticket_type, doc.get("custom_job_location"), routes)
-	if not team or doc.get("agent_group") == team:
-		return
-	if not doc.get("agent_group"):
-		doc.agent_group = team
-	elif _routing_changed(doc) and doc.agent_group in {row.team for row in routes}:
-		doc.agent_group = team
-
-
-def _routing_changed(doc):
-	return doc.has_value_changed("ticket_type") or doc.has_value_changed("custom_job_location")
-
-
-def team_for(ticket_type, job_location, routes):
-	"""The team for this ticket type at this location: the location's row while its team has an
-	active agent (so no ticket waits in an empty team), else the type's row without a location."""
-	fallback = None
-	for row in routes:
-		if row.ticket_type != ticket_type:
-			continue
-		location = row.get("job_location")
-		if job_location and location == job_location and has_active_agent(row.team):
-			return row.team
-		if not location and not fallback:
-			fallback = row.team
-	return fallback
-
-
-def has_active_agent(team):
-	"""True when at least one member of the Helpdesk team is an active agent."""
-	members = frappe.get_all(
-		"HD Team Member", filters={"parenttype": "HD Team", "parent": team}, pluck="user"
-	)
-	return bool(members) and bool(frappe.db.exists("HD Agent", {"name": ["in", members], "is_active": 1}))
-
-
-# ---------------------------------------------------------------------------
 # C2 / N4 / N5  Serial -> model, customer, invoice, support type
 # ---------------------------------------------------------------------------
 def apply_serial_details(doc):
@@ -411,7 +345,7 @@ def _has_notes(doc):
 
 def _from_helpdesk_page():
 	"""True when the request comes from a Helpdesk ticket page, where the pop-up asks."""
-	from sas_fortuna.support.agent_filter import ticket_from_request
+	from sas_fortuna.support.helpdesk_page import ticket_from_request
 
 	return bool(ticket_from_request())
 

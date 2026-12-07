@@ -17,7 +17,6 @@ const PRODUCT_API = "sas_fortuna.support.new_ticket.serial_product";
 const PRODUCT = "custom_product_name";
 const CUSTOMER = "custom_erpnext_customer";
 const SERIAL = "custom_serial_no";
-const LOCATION = "custom_job_location";
 const CONTACT_NAME = "custom_contact_name";
 const CONTACT_MOBILE = "custom_contact_mobile";
 const CONTACT_EMAIL = "custom_contact_email";
@@ -61,14 +60,6 @@ function open(answers = {}) {
 	};
 	return { doc, filters, calls, pick, pickUnit, form };
 }
-
-test("Job Location is not the form's business: the server sets it from the Ship To address", async () => {
-	const { doc, pick } = open({ ACME: { serials: ["SN-1"] } });
-	await pick("ACME");
-	assert.equal(LOCATION in doc, false);
-	await pick("");
-	assert.equal(LOCATION in doc, false);
-});
 
 test("picking a customer narrows Serial No to that customer's units", async () => {
 	const { filters, pick } = open({ ACME: { serials: ["SN-1", "SN-2"] } });

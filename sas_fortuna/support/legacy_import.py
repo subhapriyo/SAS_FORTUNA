@@ -59,7 +59,6 @@ COLUMNS = {
 	"ERPNext Customer": "master:Customer",
 	"Contact Mobile": "phone",
 	"Remarks": "text",
-	"Job Location": "master:Job Location",
 	"Legacy Ticket No": "text",
 	"Legacy Source": "text",
 	"Legacy Opened On": "datetime",

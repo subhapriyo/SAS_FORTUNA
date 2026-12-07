@@ -1,9 +1,7 @@
 """Unit tests: the New Ticket form, on the customer portal and in Helpdesk (agents).
 
-  1. Job Location ... not on the New Ticket form at all: set on save from the customer's Ship
-                      To address, else Bill To (city, then state), else Kolkata; then an engineer at that
-                      Job Location is assigned (test_ticket_assignment.py). The agent's ticket
-                      sidebar still shows it, agents only, so it can be corrected later.
+  1. No Job Location: the field was removed (patches/v16_0/remove_job_location.py); new
+                      tickets go to the coordinator (test_ticket_routing.py)
   2. Customer first . agents pick the Customer first; that narrows the Serial No choices to the
                       customer's own units
   3. Item Name ...... the portal's Serial No choices name the item; agents get a read-only
@@ -25,7 +23,6 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from sas_fortuna.sas_fortuna.doctype.job_location import job_location as jl
 from sas_fortuna.setup import support_desk as sd
 from sas_fortuna.support import new_ticket, portal
 
@@ -37,14 +34,6 @@ LOCATION_FIELD = "custom_job_location"
 # ---------------------------------------------------------------------------
 # Test records
 # ---------------------------------------------------------------------------
-def _location(name, cities="", states=""):
-	if frappe.db.exists("Job Location", name):
-		frappe.delete_doc("Job Location", name, force=True)
-	return frappe.get_doc(
-		{"doctype": "Job Location", "location_name": name, "cities": cities, "states": states, "is_active": 1}
-	).insert(ignore_permissions=True)
-
-
 def _customer(name):
 	if frappe.db.exists("Customer", name):
 		return frappe.get_doc("Customer", name)
@@ -88,65 +77,16 @@ def _rows(fields):
 
 
 # ---------------------------------------------------------------------------
-# 1. Job Location: Ship To city, else Bill To, else Kolkata, never shown to customers
+# 1. No Job Location anywhere on the form
 # ---------------------------------------------------------------------------
-class TestJobLocationFromShipTo(IntegrationTestCase):
-	def setUp(self):
-		super().setUp()
-		_location("ZZ NT Billtown", cities="Zzbill")
-		_location("ZZ NT Shiptown", cities="Zzship")
-		# The class shares one transaction: a customer per test keeps their addresses apart.
-		self.customer = _customer(f"ZZ NT {self._testMethodName[5:40]}").name
-
-	def test_ship_to_city_wins_over_bill_to(self):
-		# The engineer goes where the unit is: the Ship To address, even when the bills go elsewhere.
-		bill = _address(self.customer, "ZZ NT Bill", "Zzbill")
-		_address(self.customer, "ZZ NT Ship", "Zzship", address_type="Shipping")
-		frappe.db.set_value("Customer", self.customer, "customer_primary_address", bill.name)
-		self.assertEqual(jl.location_for_customer(self.customer), "ZZ NT Shiptown")
-
-	def test_the_preferred_shipping_address_wins(self):
-		# "Preferred Shipping Address" ticked marks the Ship To, whatever its type.
-		_address(self.customer, "ZZ NT Other Ship", "Zzbill", address_type="Shipping")
-		_address(self.customer, "ZZ NT Site", "Zzship", address_type="Office", preferred_shipping=1)
-		self.assertEqual(jl.location_for_customer(self.customer), "ZZ NT Shiptown")
-
-	def test_without_a_ship_to_address_bill_to_is_used(self):
-		_address(self.customer, "ZZ NT Office", "Zzship", address_type="Office")
-		_address(self.customer, "ZZ NT Bill", "Zzbill")
-		self.assertEqual(jl.location_for_customer(self.customer), "ZZ NT Billtown")
-
-	def test_without_ship_to_or_bill_to_the_primary_one_is_used(self):
-		_address(self.customer, "ZZ NT Office 1", "Zzbill", address_type="Office")
-		main = _address(self.customer, "ZZ NT Office 2", "Zzship", address_type="Office")
-		frappe.db.set_value("Customer", self.customer, "customer_primary_address", main.name)
-		self.assertEqual(jl.location_for_customer(self.customer), "ZZ NT Shiptown")
-
-	def test_a_disabled_ship_to_address_is_not_used(self):
-		# The customer moved: the old site is switched off, the new one decides.
-		old = _address(
-			self.customer, "ZZ NT Old Site", "Zzship", address_type="Shipping", preferred_shipping=1
-		)
-		_address(self.customer, "ZZ NT New Site", "Zzbill", address_type="Shipping")
-		frappe.db.set_value("Address", old.name, "disabled", 1)
-		self.assertEqual(jl.location_for_customer(self.customer), "ZZ NT Billtown")
-
-	def test_a_disabled_primary_address_is_not_used(self):
-		old = _address(self.customer, "ZZ NT Old", "Zzship", address_type="Office")
-		_address(self.customer, "ZZ NT New", "Zzbill", address_type="Office")
-		frappe.db.set_value("Customer", self.customer, "customer_primary_address", old.name)
-		frappe.db.set_value("Address", old.name, "disabled", 1)
-		self.assertEqual(jl.location_for_customer(self.customer), "ZZ NT Billtown")
-
-	def test_unknown_city_falls_back_to_the_default(self):
-		_address(self.customer, "ZZ NT Far", "Zznowhere")
-		self.assertIsNone(jl.location_for_customer(self.customer))
-		with patch.object(jl, "DEFAULT_LOCATION", "ZZ NT Billtown"):
-			self.assertEqual(new_ticket.job_location_for(self.customer), "ZZ NT Billtown")
-
-	def test_job_location_is_not_on_the_new_ticket_form(self):
-		# Nobody picks it: the customer's Ship To address decides, on save.
+class TestNoJobLocation(IntegrationTestCase):
+	def test_not_on_the_ticket_form_for_anyone(self):
 		sd._helpdesk_ticket_form()
+		self.assertNotIn(LOCATION_FIELD, _rows(sd.TICKET_FORM_FIELDS))
+		self.assertNotIn(
+			LOCATION_FIELD,
+			frappe.get_all("HD Ticket Template Field", filters={"parent": "Default"}, pluck="fieldname"),
+		)
 		for agent in (True, False):
 			with (
 				patch.object(new_ticket, "is_helpdesk_agent", return_value=agent),
@@ -155,39 +95,14 @@ class TestJobLocationFromShipTo(IntegrationTestCase):
 				fields = _rows(new_ticket.get_template("Default")["fields"])
 			self.assertNotIn(LOCATION_FIELD, fields, "agent" if agent else "customer")
 
-	def test_ticket_sidebar_keeps_it_for_agents_only(self):
-		# After creation an agent may correct it (which re-routes the ticket); customers never see it.
-		row = _rows(sd.TICKET_FORM_FIELDS)[LOCATION_FIELD]
-		self.assertEqual(row.get("visible_to"), "Agents")
+	def test_not_on_the_desk_form(self):
+		self.assertNotIn(LOCATION_FIELD, sd.DESK_TICKET_LAYOUT)
+		self.assertNotIn(LOCATION_FIELD, sd.DESK_TICKET_FIELD_ORDER)
 
 	def test_no_row_uses_the_old_hide_from_customer_flag(self):
-		# Helpdesk 16 reads Visible to; the old flag is ignored, which showed the field to customers.
+		# Helpdesk 16 reads Visible to; the old flag is ignored, which showed fields to customers.
 		for row in sd.TICKET_FORM_FIELDS:
 			self.assertNotIn("hide_from_customer", row, row["fieldname"])
-
-	def test_setup_hides_a_job_location_row_shown_to_everyone(self):
-		template = frappe.get_doc("HD Ticket Template", "Default")
-		row = next((r for r in template.fields if r.fieldname == LOCATION_FIELD), None)
-		if not row:
-			row = template.append("fields", {"fieldname": LOCATION_FIELD})
-		row.visible_to = "Everyone"
-		template.save(ignore_permissions=True)
-		sd._helpdesk_ticket_form()
-		self.assertEqual(
-			frappe.db.get_value(
-				"HD Ticket Template Field", {"parent": "Default", "fieldname": LOCATION_FIELD}, "visible_to"
-			),
-			"Agents",
-		)
-
-	def test_customers_never_get_the_field_agents_do_in_the_sidebar(self):
-		from helpdesk.ticket_fields import TicketFields
-
-		sd._helpdesk_ticket_form()
-		with patch("helpdesk.ticket_fields.is_agent", return_value=False):
-			self.assertNotIn(LOCATION_FIELD, [f.fieldname for f in TicketFields("Default").get_layout()])
-		with patch("helpdesk.ticket_fields.is_agent", return_value=True):
-			self.assertIn(LOCATION_FIELD, [f.fieldname for f in TicketFields("Default").get_layout()])
 
 
 # ---------------------------------------------------------------------------
@@ -196,7 +111,6 @@ class TestJobLocationFromShipTo(IntegrationTestCase):
 class TestCustomerFirst(IntegrationTestCase):
 	def setUp(self):
 		super().setUp()
-		_location("ZZ NT Billtown", cities="Zzbill")
 		self.customer = _customer("ZZ NT Customer").name
 		self.other = _customer("ZZ NT Other").name
 		self.item = self._item()
@@ -396,6 +310,33 @@ class TestCustomerFirst(IntegrationTestCase):
 		self.assertEqual(after("custom_product_name"), "custom_serial_no")
 		self.assertEqual(after("custom_contact_name"), "custom_contact_cb")
 		self.assertEqual(after("custom_support_type"), "custom_product_cb")
+
+	def test_desk_form_is_laid_out_like_the_helpdesk_page(self):
+		# The Desk HD Ticket form shows Helpdesk's New Ticket rows first, in the same order:
+		# Customer | Ticket Type | Serial Number Available?, ..., Issue Subject, then External
+		# Support | Service Provider, then Description. Every field stays on the form.
+		sd._create_custom_fields()
+		sd._desk_ticket_layout()
+		order = [df.fieldname for df in frappe.get_meta("HD Ticket", cached=False).fields]
+		head = [f for f in sd.DESK_TICKET_LAYOUT if f in order]
+		self.assertEqual(order[: len(head)], head)
+		self.assertLess(order.index("custom_remarks"), order.index("custom_issue_subject"))
+		self.assertLess(order.index("custom_issue_subject"), order.index("custom_external_support"))
+		self.assertLess(order.index("custom_service_provider"), order.index("description"))
+		self.assertLess(order.index("description"), order.index("sla_tab"))
+		# Each row is its own borderless section.
+		row = frappe.get_meta("HD Ticket").get_field("custom_nt_row1")
+		self.assertEqual((row.fieldtype, row.hide_border), ("Section Break", 1))
+
+	def test_desk_layout_keeps_an_order_saved_in_customize_form(self):
+		sd._desk_ticket_layout()
+		name = frappe.db.get_value(
+			"Property Setter", {"doc_type": "HD Ticket", "property": "field_order"}
+		)
+		mine = '["subject"]'  # stands in for an admin's own order
+		frappe.db.set_value("Property Setter", name, {"value": mine, "is_system_generated": 0})
+		sd._desk_ticket_layout()
+		self.assertEqual(frappe.db.get_value("Property Setter", name, "value"), mine)
 
 	def test_defaults_are_for_agents_only(self):
 		with patch.object(new_ticket, "is_helpdesk_agent", return_value=False):
