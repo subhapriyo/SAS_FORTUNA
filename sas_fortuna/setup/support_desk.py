@@ -9,7 +9,8 @@ Permissions Manager:
   3. Custom Fields ....... Serial No, HD Ticket, HD Customer, Stock Entry, Material
                            Request, Quotation, Sales Order, Sales Invoice, Delivery
                            Note, Opportunity, Item (AMC exclusion, extended warranty)
-  4. Permissions ......... custom roles + Helpdesk "Agent" on the new DocTypes
+  4. Permissions ......... custom roles + Helpdesk "Agent" on new DocTypes; "HD Customer" read on
+                           Helpdesk's ticket form data
   5. Report roles ........ the same roles on the four Query Reports
   6. Landing page ........ LANDING_SECTIONS, shown on /desk/sas-fortuna by setup/landing_page.py
   7. Portal menu ......... Tickets + Repairs in the customer portal; Issues switched off once
@@ -1071,6 +1072,10 @@ PERMISSIONS = {
 	# The ticket's Service Provider (External Support) is a Supplier: agents pick it from the
 	# Helpdesk sidebar. Select only: they can search and pick one, not open Supplier records.
 	"Supplier": {"Agent": ["select"]},
+	# Helpdesk's portal form reads these masters. Customers are resolved from the logged-in
+	# session; they do not get Customer listing access.
+	"HD Ticket Template": {"HD Customer": ["read"]},
+	"HD Ticket Priority": {"HD Customer": ["read"]},
 	"Repair Order": {
 		"Agent": ["read", "write", "create", "print", "email", "report"],
 		"Service Engineer": ["read", "write", "print", "report"],
