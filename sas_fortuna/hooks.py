@@ -373,6 +373,8 @@ if _os.path.exists(_os.path.join(_os.path.dirname(__file__), "setup", "support_d
 	permission_query_conditions = _support.permission_query_conditions
 	# New Ticket form for agents: Customer first (support/new_ticket.py).
 	override_whitelisted_methods = _support.override_whitelisted_methods
+	# Frappe's update pop-ups: Administrator only (support/update_notices.py).
+	extend_bootinfo = _support.extend_bootinfo
 	# HD Ticket class (overrides/hd_ticket.py).
 	override_doctype_class = _support.override_doctype_class
 	# Customer portal: /repairs list and /repairs/<name> detail page.
