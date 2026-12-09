@@ -76,12 +76,7 @@ doc_events = {
 override_whitelisted_methods = {
 	"helpdesk.helpdesk.doctype.hd_ticket_template.api.get_one": S + "new_ticket.get_template",
 	"frappe.desk.search.search_link": S + "new_ticket.search_link",
-	# Frappe's "New updates are available" pop-up: Administrator only (support/update_notices.py).
-	"frappe.utils.change_log.show_update_popup": S + "update_notices.show_update_popup",
 }
-
-# Frappe's "Updated To A New Version" pop-up: Administrator only (support/update_notices.py).
-extend_bootinfo = [S + "update_notices.extend_bootinfo"]
 
 # HD Ticket: Customer is the 2nd column of the agents' ticket list (overrides/hd_ticket.py).
 override_doctype_class = {
